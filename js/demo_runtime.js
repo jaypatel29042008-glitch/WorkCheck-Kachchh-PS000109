@@ -1369,6 +1369,8 @@
     }
     if (p === "/api/auth/google" && method === "POST") {
       let targetEmail = body.demo_email ? normaliseIdentity(body.demo_email) : null;
+      let verifiedUpstream = false;
+      let verifiedName = "";
       const fbCfg = getFirebaseConfigDemo();
       if (body.firebase_id_token && fbCfg && fbCfg.apiKey) {
         const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(fbCfg.apiKey)}`, {
@@ -1378,14 +1380,34 @@
         const fu = j.users && j.users[0];
         if (!fu || !fu.emailVerified) throw new ApiError(401, "Firebase Google account email could not be verified.");
         targetEmail = normaliseIdentity(fu.email);
+        verifiedUpstream = true;
+        verifiedName = String(fu.displayName || "").trim();
       } else if (body.id_token) {
         const res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(body.id_token)}`);
         const claims = await res.json().catch(() => ({}));
         if (!claims.email || claims.email_verified !== "true") throw new ApiError(401, "Google ID token check failed.");
         targetEmail = normaliseIdentity(claims.email);
+        verifiedUpstream = true;
+        verifiedName = String(claims.name || "").trim();
       }
       if (!targetEmail) throw new ApiError(400, "Select a Google account to continue.");
-      const found = findAcct(store, targetEmail);
+      let found = findAcct(store, targetEmail);
+      if (!found && verifiedUpstream) {
+        const org = (store.orgs && store.orgs[0]) || { id: 1, name: "Kachchh Salt Works", kind: "Salt & Mining", demo: false };
+        const firstSite = (store.sites && store.sites[0]) || { id: 1 };
+        const fallbackName = verifiedName || targetEmail.split("@")[0];
+        const newUser = {
+          email: targetEmail, phone: null, email_verified: true, phone_verified: false,
+          mfa_enabled: false, mfa_method: "totp", google_linked: true, auth_providers: ["google"],
+          role: "supervisor", name: fallbackName, worker_id: null,
+          org_id: org.id, site_id: firstSite.id, org: { id: org.id, name: org.name, kind: org.kind, demo: false },
+        };
+        store.users[targetEmail] = {
+          id: nextId(store), email: targetEmail, password: null, totp_secret: null,
+          backup_codes: [], user: newUser, created_at: nowIso(),
+        };
+        found = [targetEmail, store.users[targetEmail]];
+      }
       if (!found) throw new ApiError(404, `No WorkCheck account matches Google email ${targetEmail}. Set up your workplace or join with a code first.`);
       const [key, acct] = found;
       acct.user.google_linked = true;
@@ -1526,7 +1548,17 @@
     if (p === "/api/auth/google/link" && method === "POST") {
       const su = requireUser(store, ApiError);
       const acct = store.users[su.email];
-      const linkedEmail = body.demo_email ? normaliseIdentity(body.demo_email) : su.email;
+      let linkedEmail = body.demo_email ? normaliseIdentity(body.demo_email) : su.email;
+      const fbCfg = getFirebaseConfigDemo();
+      if (body.firebase_id_token && fbCfg && fbCfg.apiKey) {
+        const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(fbCfg.apiKey)}`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken: body.firebase_id_token }),
+        });
+        const j = await res.json().catch(() => ({}));
+        const fu = j.users && j.users[0];
+        if (!fu || !fu.emailVerified) throw new ApiError(401, "Firebase Google account email could not be verified.");
+        linkedEmail = normaliseIdentity(fu.email);
+      }
       acct.user.google_linked = true;
       acct.user.email_verified = true;
       const prov = Array.isArray(acct.user.auth_providers) ? acct.user.auth_providers : ["password"];

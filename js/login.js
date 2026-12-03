@@ -62,19 +62,24 @@ function renderLogin() {
 
   const openGoogleChooser = () => {
     const prov = authOpts.providers || {};
-    const fbCfg = prov.firebase_config || null;
+    const fbCfg = prov.firebase_config || (window.WC_FIREBASE ? WC_FIREBASE.getConfig() : null);
+    const fbReady = Boolean((window.WC_FIREBASE && WC_FIREBASE.isConfigured()) || prov.firebase_configured);
+    const showDemo = authOpts.demo !== false;
     const modal = openModal(`
       <h2 style="display:flex;align-items:center;gap:9px;">${GOOGLE_G_SVG} Continue with Google</h2>
-      <p class="sub">${prov.firebase_configured ? "Firebase Identity Platform is configured. Verify with a Firebase ID token or choose a linked test identity below." : "Choose your WorkCheck Google-linked account (demo sandbox) or enter a linked workspace Google email."}</p>
-      <div class="google-acc-list">
-        ${TEST_ACCOUNTS.map(([em, , n, d, icn]) => `
-          <button type="button" class="test-acc google-pick" data-g-email="${esc(em)}">
-            <span class="round sm bg-indigo">${ic(icn, 16, 2)}</span>
-            <span><b>${esc(n)} · ${esc(em)}</b><small>${esc(d)}</small></span>
-          </button>`).join("")}
-      </div>
+      <p class="sub">${fbReady ? "Sign in directly with your real Google Account via Firebase Authentication." : "Choose your WorkCheck Google-linked account (demo sandbox) or enter a linked workspace Google email."}</p>
+      ${fbReady ? `<button type="button" class="btn btn-google btn-full" id="g-real-popup" style="margin:6px 0 12px;">${GOOGLE_G_SVG} Sign in with your Google Account</button>` : ""}
+      ${showDemo ? `
+        ${fbReady ? `<div class="divider"><span>Or test with a demo role</span></div>` : ""}
+        <div class="google-acc-list">
+          ${TEST_ACCOUNTS.map(([em, , n, d, icn]) => `
+            <button type="button" class="test-acc google-pick" data-g-email="${esc(em)}">
+              <span class="round sm bg-indigo">${ic(icn, 16, 2)}</span>
+              <span><b>${esc(n)} · ${esc(em)}</b><small>${esc(d)}</small></span>
+            </button>`).join("")}
+        </div>` : ""}
       <form id="g-custom-form" class="sec-stack" style="margin-top:12px" novalidate>
-        <div class="divider"><span>Or enter linked Google email${prov.firebase_configured || prov.google_client_id ? " / ID token" : ""}</span></div>
+        <div class="divider"><span>Or enter linked Google email${fbReady || prov.google_client_id ? " / ID token" : ""}</span></div>
         <div class="sec-inline-row">
           <input id="g-custom-email" type="text" placeholder="${fbCfg ? "Firebase ID token or linked email" : "Linked workspace Google email"}">
           <button type="submit" class="btn btn-ink btn-sm">Continue</button>
@@ -100,6 +105,25 @@ function renderLogin() {
         if (err) { err.textContent = e.message; err.hidden = false; }
       }
     };
+
+    const realBtn = $("#g-real-popup", modal.el);
+    if (realBtn && window.WC_FIREBASE) {
+      realBtn.addEventListener("click", async () => {
+        const err = $("#g-err", modal.el);
+        if (err) err.hidden = true;
+        realBtn.disabled = true;
+        try {
+          const fbRes = await WC_FIREBASE.signInWithGoogle();
+          if (fbRes && fbRes.redirected) return;
+          if (!fbRes || !fbRes.idToken) throw new Error("Google sign-in did not return an ID token.");
+          await runGoogle({ firebase_id_token: fbRes.idToken });
+        } catch (ex) {
+          if (err) { err.textContent = ex.message || "Google sign-in failed."; err.hidden = false; }
+        } finally {
+          realBtn.disabled = false;
+        }
+      });
+    }
 
     $$(".google-pick", modal.el).forEach((b) => b.addEventListener("click", () => runGoogle({ demo_email: b.dataset.gEmail })));
     $("#g-custom-form", modal.el).addEventListener("submit", (e) => {
@@ -180,6 +204,22 @@ function renderLogin() {
     };
     tick();
     countdownHandle = setInterval(tick, 1000);
+  };
+
+  const shouldUseFirebaseEmail = (ch, ident) => Boolean(
+    ch === "email" &&
+    window.WORKCHECK_STATIC_DATA &&
+    window.WC_FIREBASE &&
+    WC_FIREBASE.isConfigured() &&
+    !WC_FIREBASE.hasLiveEmailOtpRelay(authOpts.providers) &&
+    !WC_FIREBASE.isPlaceholderEmail(ident)
+  );
+
+  const showFbStatusBanner = (title, email) => {
+    const box = $("#fb-email-status", card);
+    if (!box) return;
+    box.innerHTML = `<span class="round sm bg-green t-green">${ic("mail", 16, 2)}</span><div><b>${esc(title)}</b><small>Sent to <b>${esc(email)}</b> via Firebase Auth. Open your Gmail inbox (and check Spam/Promotions if not immediately visible).</small></div>`;
+    box.hidden = false;
   };
 
   const channelToggleHtml = (selected) => `
@@ -294,6 +334,7 @@ function renderLogin() {
               </div>
             </div>
           ` : `
+            <div class="otp-status-banner" id="fb-email-status" role="status" hidden></div>
             <p class="form-error" id="login-error" role="alert" hidden></p>
             <button class="btn btn-ink btn-full" id="otp-send" type="submit">Send ${isSms ? "SMS" : "Email"} OTP ${ic("send", 17, 2)}</button>
           `}
@@ -325,6 +366,7 @@ function renderLogin() {
               </div>
             </div>
           ` : `
+            <div class="otp-status-banner" id="fb-email-status" role="status" hidden></div>
             <p class="form-error" id="login-error" role="alert" hidden></p>
             <button class="btn btn-ink btn-full" id="fp-send" type="submit">Send ${isSms ? "SMS" : "Email"} Reset OTP ${ic("send", 17, 2)}</button>
           `}
@@ -416,6 +458,13 @@ function renderLogin() {
           const btn = $("#otp-send", card), ident = $("#otp-identity", card).value.trim();
           btn.disabled = true;
           try {
+            if (shouldUseFirebaseEmail(otpChannel, ident)) {
+              await WC_FIREBASE.sendEmailSignInLink(ident);
+              showFbStatusBanner("Sign-in verification link sent", ident);
+              toast(`Real Firebase sign-in link sent to ${ident}!`, "good");
+              btn.disabled = false;
+              return;
+            }
             const res = await api("/api/auth/otp/login-request", { method: "POST", body: { identity: ident, channel: otpChannel } });
             res._identity = ident;
             res._issuedAt = Date.now();
@@ -464,6 +513,13 @@ function renderLogin() {
           const btn = $("#fp-send", card), ident = $("#fp-identity", card).value.trim();
           btn.disabled = true;
           try {
+            if (shouldUseFirebaseEmail(forgotChannel, ident)) {
+              await WC_FIREBASE.sendPasswordResetEmail(ident);
+              showFbStatusBanner("Password reset email sent", ident);
+              toast(`Firebase password reset email sent to ${ident}!`, "good");
+              btn.disabled = false;
+              return;
+            }
             const res = await api("/api/auth/forgot/request", { method: "POST", body: { identity: ident, channel: forgotChannel } });
             res._identity = ident;
             res._issuedAt = Date.now();
@@ -489,6 +545,20 @@ function renderLogin() {
   };
 
   drawCard();
+  if (window.WC_FIREBASE && WC_FIREBASE.isConfigured()) {
+    WC_FIREBASE.consumeRedirectOrEmailLink().then(async (fbRes) => {
+      if (!fbRes || !fbRes.idToken) return;
+      const res = await api("/api/auth/google", { method: "POST", body: { firebase_id_token: fbRes.idToken } });
+      if (res && res.mfa_required) {
+        mfaChallenge = { ...res, _issuedAt: Date.now() };
+        drawCard();
+        if (typeof pushSandboxOtpNotice === "function") pushSandboxOtpNotice(mfaChallenge);
+      } else {
+        toast("Signed in with Google / Email verification!", "good");
+        finishSignIn(res);
+      }
+    }).catch((ex) => showLoginErr(ex));
+  }
   api("/api/auth/options").then((opts) => {
     if (opts) {
       authOpts = opts;

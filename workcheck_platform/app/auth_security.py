@@ -53,7 +53,8 @@ def provider_capabilities() -> dict:
     firebase_project_id = os.environ.get("WC_FIREBASE_PROJECT_ID", "").strip()
     google_client_id = os.environ.get("WC_GOOGLE_CLIENT_ID", "").strip()
     email_live = bool(os.environ.get("WC_RESEND_API_KEY", "").strip() or os.environ.get("WC_SMTP_HOST", "").strip())
-    sms_live = bool(os.environ.get("WC_SMS_WEBHOOK_URL", "").strip() or (firebase_api_key and firebase_project_id))
+    sms_provider = _active_sms_provider(firebase_configured=bool(firebase_api_key and firebase_project_id))
+    sms_live = sms_provider is not None
     return {
         "google_live": bool(google_client_id or (firebase_api_key and firebase_project_id)),
         "google_client_id": google_client_id or None,
@@ -65,6 +66,7 @@ def provider_capabilities() -> dict:
         ),
         "email_live": email_live,
         "sms_live": sms_live,
+        "sms_provider": sms_provider,
         "demo_fallback_enabled": bool(DEMO),
         "totp_available": True,
     }
@@ -229,22 +231,79 @@ def _send_live_email(to_email: str, subject: str, code: str) -> bool:
     return False
 
 
-def _send_live_sms(phone: str, code: str) -> bool:
+def _e164_india(raw: str) -> str:
+    """Format a 10-digit Indian phone number or existing E.164 value consistently."""
+    s = (raw or "").strip()
+    if s.startswith("+") and len(s) > 4:
+        return s
+    digits = "".join(ch for ch in s if ch.isdigit())
+    if len(digits) == 12 and digits.startswith("91"):
+        return f"+{digits}"
+    return f"+91{digits[-10:]}" if len(digits) >= 10 else ""
+
+
+def _sms_gateway_targets(phone: str, code: str) -> list[tuple[str, str, dict, dict]]:
+    """Build ordered (provider_name, url, payload, headers) SMS delivery targets."""
+    e164_to = _e164_india(phone) or f"+91{phone}"
+    msg = f"WorkCheck Kachchh OTP: {code} (valid 10m). Never share this code."
+    targets: list[tuple[str, str, dict, dict]] = []
+
+    tb_key = os.environ.get("WC_TEXTBEE_API_KEY", "").strip()
+    tb_dev = os.environ.get("WC_TEXTBEE_DEVICE_ID", "").strip()
+    if tb_key and tb_dev:
+        tb_base = (os.environ.get("WC_TEXTBEE_BASE_URL", "https://api.textbee.dev").strip() or "https://api.textbee.dev").rstrip("/")
+        targets.append((
+            "textbee",
+            f"{tb_base}/api/v1/gateway/send-sms",
+            {"deviceId": tb_dev, "recipients": [e164_to], "message": msg},
+            {"x-api-key": tb_key, "Content-Type": "application/json"},
+        ))
+
+    hs_key = os.environ.get("WC_HTTPSMS_API_KEY", "").strip()
+    hs_from = _e164_india(os.environ.get("WC_HTTPSMS_FROM", ""))
+    if hs_key and hs_from:
+        hs_base = (os.environ.get("WC_HTTPSMS_BASE_URL", "https://api.httpsms.com").strip() or "https://api.httpsms.com").rstrip("/")
+        targets.append((
+            "httpsms",
+            f"{hs_base}/v1/messages/send",
+            {"from": hs_from, "to": e164_to, "content": msg},
+            {"x-api-key": hs_key, "Content-Type": "application/json", "Accept": "application/json"},
+        ))
+
     raw_url = os.environ.get("WC_SMS_WEBHOOK_URL", "").strip()
-    if not raw_url:
-        return False
-    url = safe_forward_url(raw_url, allow_http_local=(ENV != "production"))
-    if not url:
-        return False
-    try:
+    if raw_url:
         headers = {"Content-Type": "application/json"}
         token = os.environ.get("WC_SMS_WEBHOOK_TOKEN", "").strip()
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        res = httpx.post(url, json={"to": f"+91{phone}", "code": code, "message": f"WorkCheck OTP: {code} (valid 10m)"}, headers=headers, timeout=6.0)
+        targets.append(("webhook", raw_url, {"to": e164_to, "code": code, "message": msg}, headers))
+
+    return targets
+
+
+def _active_sms_provider(firebase_configured: bool = False) -> Optional[str]:
+    targets = _sms_gateway_targets("9876500000", "000000")
+    if targets:
+        return targets[0][0]
+    return "firebase" if firebase_configured else None
+
+
+def _post_sms_json(raw_url: str, payload: dict, headers: dict) -> bool:
+    url = safe_forward_url(raw_url, allow_http_local=(ENV != "production"))
+    if not url:
+        return False
+    try:
+        res = httpx.post(url, json=payload, headers=headers, timeout=8.0)
         return 200 <= res.status_code < 300
     except httpx.HTTPError:
         return False
+
+
+def _send_live_sms(phone: str, code: str) -> bool:
+    for _provider, raw_url, payload, headers in _sms_gateway_targets(phone, code):
+        if _post_sms_json(raw_url, payload, headers):
+            return True
+    return False
 
 
 def issue_challenge(con, kind: str, target: str, user_id: Optional[int] = None, ttl_minutes: int = 10, channel: str = "email") -> dict:

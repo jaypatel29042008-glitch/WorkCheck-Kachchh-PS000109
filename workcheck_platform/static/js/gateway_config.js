@@ -11,4 +11,11 @@ window.WORKCHECK_GATEWAY_CONFIG = window.WORKCHECK_GATEWAY_CONFIG || {
   emailjsTemplateId: "",
   emailjsPublicKey: "",
   smsWebhookUrl: "",
+  firebaseConfig: {
+    apiKey: "AIzaSyDAfuM_BnYg3fIdY1jyNe9yH3Vk7L1qFxc",
+    authDomain: "wc-kachchh-26jp.firebaseapp.com",
+    projectId: "wc-kachchh-26jp",
+    appId: "1:364105797973:web:eb3c171274610d01b41fdc",
+  },
 };
+window.WORKCHECK_FIREBASE_CONFIG = window.WORKCHECK_FIREBASE_CONFIG || window.WORKCHECK_GATEWAY_CONFIG.firebaseConfig;

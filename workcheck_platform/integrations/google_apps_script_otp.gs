@@ -6,9 +6,77 @@
  * Security notes:
  * - OTPs are generated and stored on Google's servers (PropertiesService), NEVER in client JS.
  * - Maximum 5 verification attempts per challenge; 10-minute expiration; 30s resend cooldown.
- * - Optional SMS forwarding: set Script Property SMS_WEBHOOK_URL (e.g. Fast2SMS / MSG91 / Twilio relay)
- *   inside Project Settings -> Script Properties so SMS secrets stay private on Google's servers.
+ * - Android SIM SMS Gateway (Free ₹0, keeps all keys private inside Google's servers):
+ *   Option A (Textbee.dev): set Script Properties `TEXTBEE_API_KEY` and `TEXTBEE_DEVICE_ID`
+ *   Option B (httpSMS.com): set Script Properties `HTTPSMS_API_KEY` and `HTTPSMS_FROM` (+91...)
+ *   Option C (Custom Relay): set Script Property `SMS_WEBHOOK_URL` (+ optional `SMS_WEBHOOK_TOKEN`)
+ *   Set inside Project Settings -> Script Properties so SMS secrets never enter browser JS.
  */
+function _sendSmsViaAndroidOrWebhook(props, targetTenDigit, code) {
+  const toE164 = "+91" + targetTenDigit;
+  const msg = "WorkCheck Kachchh OTP: " + code + " (valid 10 min). Never share this code.";
+  const attempts = [];
+
+  const tbKey = String(props.getProperty("TEXTBEE_API_KEY") || "").trim();
+  const tbDev = String(props.getProperty("TEXTBEE_DEVICE_ID") || "").trim();
+  if (tbKey && tbDev) {
+    attempts.push({
+      url: "https://api.textbee.dev/api/v1/gateway/send-sms",
+      headers: { "x-api-key": tbKey, "Content-Type": "application/json" },
+      payload: { deviceId: tbDev, recipients: [toE164], message: msg },
+    });
+  }
+
+  const hsKey = String(props.getProperty("HTTPSMS_API_KEY") || "").trim();
+  const rawHsFrom = String(props.getProperty("HTTPSMS_FROM") || "").trim();
+  if (hsKey && rawHsFrom) {
+    const hsDigits = rawHsFrom.replace(/\D/g, "");
+    const hsFrom = rawHsFrom.startsWith("+") ? rawHsFrom : (hsDigits.length === 12 && hsDigits.startsWith("91") ? "+" + hsDigits : "+91" + hsDigits.slice(-10));
+    attempts.push({
+      url: "https://api.httpsms.com/v1/messages/send",
+      headers: { "x-api-key": hsKey, "Content-Type": "application/json", Accept: "application/json" },
+      payload: { from: hsFrom, to: toE164, content: msg },
+    });
+  }
+
+  const smsWebhook = String(props.getProperty("SMS_WEBHOOK_URL") || "").trim();
+  if (smsWebhook) {
+    const headers = { "Content-Type": "application/json" };
+    const smsToken = String(props.getProperty("SMS_WEBHOOK_TOKEN") || "").trim();
+    if (smsToken) headers["Authorization"] = "Bearer " + smsToken;
+    attempts.push({
+      url: smsWebhook,
+      headers: headers,
+      payload: { to: toE164, phone: targetTenDigit, code: code, message: msg },
+    });
+  }
+
+  if (!attempts.length) {
+    return {
+      ok: false,
+      status: 503,
+      error: "Add TEXTBEE_API_KEY + TEXTBEE_DEVICE_ID (or HTTPSMS_API_KEY + HTTPSMS_FROM) in Apps Script Script Properties.",
+    };
+  }
+
+  let lastStatus = 502;
+  for (let i = 0; i < attempts.length; i += 1) {
+    const item = attempts[i];
+    const resp = UrlFetchApp.fetch(item.url, {
+      method: "post",
+      contentType: "application/json",
+      headers: item.headers,
+      payload: JSON.stringify(item.payload),
+      muteHttpExceptions: true,
+    });
+    const codeHttp = resp.getResponseCode();
+    if (codeHttp >= 200 && codeHttp < 300) {
+      return { ok: true };
+    }
+    lastStatus = codeHttp;
+  }
+  return { ok: false, status: 502, error: "SMS gateway returned HTTP " + lastStatus };
+}
 function _json(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
@@ -81,33 +149,10 @@ function doPost(e) {
           "\n\nThis code is valid for 10 minutes. Never share this code with anyone.\nIf you did not request this code, you can ignore this email.";
         GmailApp.sendEmail(target, subject, textBody);
       } else {
-        const smsWebhook = props.getProperty("SMS_WEBHOOK_URL");
-        const smsToken = props.getProperty("SMS_WEBHOOK_TOKEN") || "";
-        if (!smsWebhook) {
+        const smsRes = _sendSmsViaAndroidOrWebhook(props, target, code);
+        if (!smsRes.ok) {
           props.deleteProperty(recKey);
-          return _json({
-            ok: false,
-            status: 503,
-            error: "SMS_WEBHOOK_URL Script Property is not configured on your Google Apps Script yet.",
-          });
-        }
-        const headers = { "Content-Type": "application/json" };
-        if (smsToken) headers["Authorization"] = "Bearer " + smsToken;
-        const resp = UrlFetchApp.fetch(smsWebhook, {
-          method: "post",
-          contentType: "application/json",
-          headers: headers,
-          payload: JSON.stringify({
-            to: "+91" + target,
-            phone: target,
-            code: code,
-            message: "WorkCheck Kachchh OTP: " + code + " (valid 10 min). Never share this code.",
-          }),
-          muteHttpExceptions: true,
-        });
-        if (resp.getResponseCode() < 200 || resp.getResponseCode() >= 300) {
-          props.deleteProperty(recKey);
-          return _json({ ok: false, status: 502, error: "SMS gateway returned HTTP " + resp.getResponseCode() });
+          return _json(smsRes);
         }
       }
 

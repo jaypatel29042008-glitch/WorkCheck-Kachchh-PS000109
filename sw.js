@@ -1,5 +1,5 @@
 "use strict";
-const CACHE = "workcheck-shell-v7";
+const CACHE = "workcheck-shell-v8";
 const SHELL_URLS = [
   "./",
   "./index.html",
@@ -13,6 +13,9 @@ const SHELL_URLS = [
   "./icons.js",
   "./qrcode.js",
   "./js/gateway_config.js",
+  "./js/vendor/firebase-app-compat.js",
+  "./js/vendor/firebase-auth-compat.js",
+  "./js/firebase_client.js",
   "./js/demo_runtime.js",
   "./js/core.js",
   "./js/charts.js",

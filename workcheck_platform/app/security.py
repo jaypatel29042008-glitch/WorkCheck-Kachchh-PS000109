@@ -18,12 +18,12 @@ from .core import CSRF_HEADER, CSRF_VALUE
 
 CSP = "; ".join([
     "default-src 'self'",
-    "script-src 'self'",
+    "script-src 'self' https://apis.google.com",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
     "font-src 'self'",
-    "connect-src 'self' https://api.open-meteo.com https://air-quality-api.open-meteo.com https://api.postalpincode.in https://router.project-osrm.org https://oauth2.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com",
-    "frame-src https://wokwi.com",  # The Wokwi node page embeds the team's simulator project.
+    "connect-src 'self' https://api.open-meteo.com https://air-quality-api.open-meteo.com https://api.postalpincode.in https://router.project-osrm.org https://oauth2.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://apis.google.com",
+    "frame-src https://wokwi.com https://wc-kachchh-26jp.firebaseapp.com https://accounts.google.com",  # Wokwi embed + Firebase OAuth popup handler.
     "object-src 'none'",
     "frame-ancestors 'none'",
     "form-action 'self'",

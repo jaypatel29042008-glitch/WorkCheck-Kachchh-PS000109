@@ -52,7 +52,20 @@ When email/SMS gateways are NOT configured in dev/demo mode, OTP codes are shown
   $env:WC_SMTP_PASS="16-char-app-password"
   $env:WC_MAIL_FROM="noreply@yourdomain.me"
   ```
-- **SMS OTP Webhook (Fast2SMS / MSG91 / Twilio bridge)**:
+- **Android SIM SMS Gateway (Textbee / httpSMS — Free `₹0` Indian `+91` SMS):**
+  - **Textbee (`textbee.dev`)**: Install the Textbee Android app on your phone, scan the dashboard QR, and set secrets ONLY on the backend/Apps Script (NEVER in public `js/*.js`):
+    ```powershell
+    $env:WC_TEXTBEE_API_KEY="your-textbee-api-key"
+    $env:WC_TEXTBEE_DEVICE_ID="your-textbee-device-id"
+    ```
+    Or add `TEXTBEE_API_KEY` + `TEXTBEE_DEVICE_ID` inside Apps Script **Project Settings → Script Properties**.
+  - **httpSMS (`httpsms.com`)**:
+    ```powershell
+    $env:WC_HTTPSMS_API_KEY="your-httpsms-api-key"
+    $env:WC_HTTPSMS_FROM="+9198XXXXXXXX"
+    ```
+    Or add `HTTPSMS_API_KEY` + `HTTPSMS_FROM` inside Apps Script **Script Properties**.
+- **Custom SMS OTP Webhook (Fast2SMS / MSG91 / Twilio bridge)**:
   ```powershell
   $env:WC_SMS_WEBHOOK_URL="https://your-sms-relay.workers.dev/send-otp"
   $env:WC_SMS_WEBHOOK_TOKEN="bearer-secret"

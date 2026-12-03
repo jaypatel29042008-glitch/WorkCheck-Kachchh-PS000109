@@ -423,9 +423,80 @@ def test_email_2fa_forgot_password_google_preferences_and_prod_failclosed(client
     # must NEVER return preview_code in production!
     monkeypatch.setattr(auth_security, "ENV", "production")
     monkeypatch.setattr(auth_security, "DEMO", False)
-    for k in ("WC_RESEND_API_KEY", "WC_SMTP_HOST", "WC_SMS_WEBHOOK_URL", "WC_FIREBASE_WEB_API_KEY", "WC_GOOGLE_CLIENT_ID"):
+    for k in (
+        "WC_RESEND_API_KEY",
+        "WC_SMTP_HOST",
+        "WC_SMS_WEBHOOK_URL",
+        "WC_TEXTBEE_API_KEY",
+        "WC_TEXTBEE_DEVICE_ID",
+        "WC_HTTPSMS_API_KEY",
+        "WC_HTTPSMS_FROM",
+        "WC_FIREBASE_WEB_API_KEY",
+        "WC_GOOGLE_CLIENT_ID",
+    ):
         monkeypatch.delenv(k, raising=False)
     assert client.post("/api/auth/email/send-verification", json={"email": "clinic@workcheck.demo"}).status_code == 503
     assert client.post("/api/auth/google", json={"demo_email": "clinic@workcheck.demo"}).status_code == 503
+
+
+def test_textbee_and_httpsms_sms_gateway_adapters(client, monkeypatch):
+    captured = []
+
+    class _FakeResp:
+        def __init__(self, status_code=200):
+            self.status_code = status_code
+
+    def _fake_post(url, json=None, headers=None, timeout=None):
+        captured.append({"url": url, "json": json, "headers": headers})
+        return _FakeResp(201)
+
+    monkeypatch.setattr(httpx, "post", _fake_post)
+    monkeypatch.setattr(auth_security, "ENV", "production")
+    monkeypatch.setattr(auth_security, "DEMO", False)
+    for k in ("WC_SMS_WEBHOOK_URL", "WC_TEXTBEE_API_KEY", "WC_TEXTBEE_DEVICE_ID", "WC_HTTPSMS_API_KEY", "WC_HTTPSMS_FROM"):
+        monkeypatch.delenv(k, raising=False)
+
+    # 1. Textbee Android SIM Gateway
+    monkeypatch.setenv("WC_TEXTBEE_API_KEY", "tb-secret-key")
+    monkeypatch.setenv("WC_TEXTBEE_DEVICE_ID", "device-abc-123")
+    caps_tb = auth_security.provider_capabilities()
+    assert caps_tb["sms_live"] is True
+    assert caps_tb["sms_provider"] == "textbee"
+
+    res_tb = client.post("/api/auth/otp/login-request", json={"identity": "9876500001", "channel": "sms"})
+    assert res_tb.status_code == 200, res_tb.text
+    body_tb = res_tb.json()
+    assert body_tb["delivery_channel"] == "sms"
+    assert "preview_code" not in body_tb
+    assert len(captured) == 1
+    assert captured[0]["url"] == "https://api.textbee.dev/api/v1/gateway/send-sms"
+    assert captured[0]["headers"]["x-api-key"] == "tb-secret-key"
+    assert captured[0]["json"]["deviceId"] == "device-abc-123"
+    assert captured[0]["json"]["recipients"] == ["+919876500001"]
+    assert "WorkCheck Kachchh OTP:" in captured[0]["json"]["message"]
+
+    # 2. httpSMS Android SIM Gateway fallback when Textbee unset
+    captured.clear()
+    monkeypatch.delenv("WC_TEXTBEE_API_KEY", raising=False)
+    monkeypatch.delenv("WC_TEXTBEE_DEVICE_ID", raising=False)
+    monkeypatch.setenv("WC_HTTPSMS_API_KEY", "hs-secret-key")
+    monkeypatch.setenv("WC_HTTPSMS_FROM", "9876509999")
+    caps_hs = auth_security.provider_capabilities()
+    assert caps_hs["sms_live"] is True
+    assert caps_hs["sms_provider"] == "httpsms"
+
+    res_hs = client.post("/api/auth/otp/login-request", json={"identity": "9876500002", "channel": "sms"})
+    assert res_hs.status_code == 200, res_hs.text
+    assert len(captured) == 1
+    assert captured[0]["url"] == "https://api.httpsms.com/v1/messages/send"
+    assert captured[0]["headers"]["x-api-key"] == "hs-secret-key"
+    assert captured[0]["json"]["from"] == "+919876509999"
+    assert captured[0]["json"]["to"] == "+919876500002"
+    assert "WorkCheck Kachchh OTP:" in captured[0]["json"]["content"]
+
+    # 3. Gateway failure (502) in strict production fails closed with 503
+    monkeypatch.setattr(httpx, "post", lambda *a, **kw: _FakeResp(502))
+    fail_res = client.post("/api/auth/otp/login-request", json={"identity": "9876500003", "channel": "sms"})
+    assert fail_res.status_code == 503
 
 

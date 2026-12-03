@@ -25,10 +25,26 @@ const APPS_SCRIPT_SNIPPET = `function doPost(e) {
       if (ch === "email") {
         GmailApp.sendEmail(tgt, "WorkCheck Kachchh OTP Code", "Your 6-digit verification code is: " + code + "\\n\\nValid for 10 minutes. Do not share it.");
       } else {
-        var hook = props.getProperty("SMS_WEBHOOK_URL");
-        if (!hook) return out({ ok: false, status: 503, error: "Set SMS_WEBHOOK_URL in Script Properties to forward SMS." });
-        var resp = UrlFetchApp.fetch(hook, { method: "post", contentType: "application/json", payload: JSON.stringify({ to: "+91" + tgt, phone: tgt, code: code, message: "WorkCheck OTP: " + code }), muteHttpExceptions: true });
-        if (resp.getResponseCode() < 200 || resp.getResponseCode() >= 300) return out({ ok: false, status: 502, error: "SMS webhook HTTP " + resp.getResponseCode() });
+        var toE164 = "+91" + tgt;
+        var msg = "WorkCheck Kachchh OTP: " + code + " (valid 10 min). Never share this code.";
+        var tbKey = String(props.getProperty("TEXTBEE_API_KEY") || "").trim();
+        var tbDev = String(props.getProperty("TEXTBEE_DEVICE_ID") || "").trim();
+        var hsKey = String(props.getProperty("HTTPSMS_API_KEY") || "").trim();
+        var hsFromRaw = String(props.getProperty("HTTPSMS_FROM") || "").trim();
+        var hook = String(props.getProperty("SMS_WEBHOOK_URL") || "").trim();
+        var smsResp = null;
+        if (tbKey && tbDev) {
+          smsResp = UrlFetchApp.fetch("https://api.textbee.dev/api/v1/gateway/send-sms", { method: "post", contentType: "application/json", headers: { "x-api-key": tbKey }, payload: JSON.stringify({ deviceId: tbDev, recipients: [toE164], message: msg }), muteHttpExceptions: true });
+        } else if (hsKey && hsFromRaw) {
+          var hsDig = hsFromRaw.replace(/\\D/g, "");
+          var hsFrom = hsFromRaw.indexOf("+") === 0 ? hsFromRaw : (hsDig.length === 12 && hsDig.indexOf("91") === 0 ? "+" + hsDig : "+91" + hsDig.slice(-10));
+          smsResp = UrlFetchApp.fetch("https://api.httpsms.com/v1/messages/send", { method: "post", contentType: "application/json", headers: { "x-api-key": hsKey, Accept: "application/json" }, payload: JSON.stringify({ from: hsFrom, to: toE164, content: msg }), muteHttpExceptions: true });
+        } else if (hook) {
+          smsResp = UrlFetchApp.fetch(hook, { method: "post", contentType: "application/json", payload: JSON.stringify({ to: toE164, phone: tgt, code: code, message: msg }), muteHttpExceptions: true });
+        } else {
+          return out({ ok: false, status: 503, error: "Add TEXTBEE_API_KEY + TEXTBEE_DEVICE_ID (or HTTPSMS_API_KEY + HTTPSMS_FROM) in Script Properties." });
+        }
+        if (smsResp.getResponseCode() < 200 || smsResp.getResponseCode() >= 300) return out({ ok: false, status: 502, error: "SMS gateway HTTP " + smsResp.getResponseCode() });
       }
       return out({ ok: true, challenge_id: cid, channel: ch, expires_in_seconds: 600 });
     }
@@ -555,7 +571,13 @@ async function openSecurityModal(initialTab = "methods") {
     if (linkGoogleBtn) {
       linkGoogleBtn.addEventListener("click", async () => {
         try {
-          const r = await api("/api/auth/google/link", { method: "POST", body: { demo_email: u.email } });
+          let body = { demo_email: u.email };
+          if (window.WC_FIREBASE && WC_FIREBASE.isConfigured()) {
+            const fbRes = await WC_FIREBASE.signInWithGoogle();
+            if (fbRes && fbRes.redirected) return;
+            if (fbRes && fbRes.idToken) body = { firebase_id_token: fbRes.idToken };
+          }
+          const r = await api("/api/auth/google/link", { method: "POST", body });
           S.user = r.user; data.user = r.user;
           toast("Google account linked cleanly!", "good");
           draw();
