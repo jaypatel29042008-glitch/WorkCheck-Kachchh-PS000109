@@ -1,5 +1,5 @@
 "use strict";
-const CACHE = "workcheck-shell-v3";
+const CACHE = "workcheck-shell-v4";
 const SHELL_URLS = [
   "./",
   "./index.html",
@@ -15,6 +15,7 @@ const SHELL_URLS = [
   "./js/demo_runtime.js",
   "./js/core.js",
   "./js/charts.js",
+  "./js/security_hub.js",
   "./js/login.js",
   "./js/today.js",
   "./js/workers.js",

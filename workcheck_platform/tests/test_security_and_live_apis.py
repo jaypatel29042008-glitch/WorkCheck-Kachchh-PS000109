@@ -7,7 +7,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import core, live, main, security
+from app import auth_security, core, live, main, security
 
 HEADERS = {"X-Requested-With": "WorkCheck"}
 
@@ -19,6 +19,7 @@ def client(tmp_path, monkeypatch):
     main.LOGIN_LIMIT.hits.clear()
     security.SIGNUP_LIMIT.hits.clear()
     security.JOIN_LIMIT.hits.clear()
+    security.OTP_LIMIT.hits.clear()
     live.clear_live_caches()
     return TestClient(main.app, headers=HEADERS)
 
@@ -287,4 +288,138 @@ def test_pincode_aliases_road_distances_and_auth_options(client):
 
     roads_fb = live.fetch_road_distances(main.SITE_COORDS["kandla_port"], facs, main.haversine_km, http_get=_osrm_down)
     assert roads_fb["live"] is False and len(roads_fb["routes"]) == len(facs) and roads_fb["routes"][first_fid]["road_km"] is None
+
+
+def test_email_phone_verification_otp_login_and_conflict(client):
+    # Register org A with email, org B with mobile number
+    _register_org(client, "Alpha Salt", "alpha@workcheck.example", "Strong-Pass-2026!")
+    sec_initial = client.get("/api/auth/security")
+    assert sec_initial.status_code == 200
+    assert sec_initial.json()["user"]["email_verified"] is False
+    assert sec_initial.json()["user"]["phone_verified"] is False
+
+    # Verify email via OTP challenge
+    em_req = client.post("/api/auth/email/send-verification", json={"email": "alpha@workcheck.example"})
+    assert em_req.status_code == 200
+    em_body = em_req.json()
+    assert em_body["delivery_channel"] == "demo_preview" and len(em_body["preview_code"]) == 6
+    em_ver = client.post("/api/auth/email/verify", json={"challenge_id": em_body["challenge_id"], "code": em_body["preview_code"]})
+    assert em_ver.status_code == 200 and em_ver.json()["user"]["email_verified"] is True
+
+    # Link & verify mobile number
+    ph_req = client.post("/api/auth/phone/send-otp", json={"phone": "+91 98765 44321"})
+    assert ph_req.status_code == 200
+    ph_ver = client.post("/api/auth/phone/verify", json={"challenge_id": ph_req.json()["challenge_id"], "code": ph_req.json()["preview_code"]})
+    assert ph_ver.status_code == 200
+    assert ph_ver.json()["user"]["phone"] == "9876544321" and ph_ver.json()["user"]["phone_verified"] is True
+
+    # Sign out, then sign back in passwordlessly using Phone OTP
+    client.post("/api/auth/logout")
+    otp_req = client.post("/api/auth/otp/login-request", json={"identity": "9876544321"})
+    assert otp_req.status_code == 200 and otp_req.json()["channel"] == "sms"
+    otp_ver = client.post("/api/auth/otp/login-verify", json={"challenge_id": otp_req.json()["challenge_id"], "code": otp_req.json()["preview_code"]})
+    assert otp_ver.status_code == 200 and otp_ver.json()["email"] == "alpha@workcheck.example"
+
+    # Org B registers cleanly and tries claiming Alpha's verified email/phone -> 409 conflict
+    client.post("/api/auth/logout")
+    _register_org(client, "Beta Crushers", "9898900112", "Beta-Strong-2026!")
+    assert client.post("/api/auth/email/send-verification", json={"email": "alpha@workcheck.example"}).status_code == 409
+    assert client.post("/api/auth/phone/send-otp", json={"phone": "9876544321"}).status_code == 409
+
+
+def test_totp_2fa_backup_codes_and_disable_flow(client):
+    _register_org(client, "Secure Port", "port-sec@workcheck.example", "Port-Strong-2026!")
+
+    # Provision RFC-6238 TOTP secret
+    totp_init = client.post("/api/auth/mfa/setup/totp")
+    assert totp_init.status_code == 200
+    secret = totp_init.json()["secret"]
+    assert "otpauth://totp/" in totp_init.json()["otpauth_uri"]
+
+    # Wrong TOTP code rejected, valid TOTP code enables 2FA and issues 8 backup codes
+    assert client.post("/api/auth/mfa/enable", json={"method": "totp", "code": "000000"}).status_code == 401
+    code_now = auth_security.totp_code(secret)
+    en = client.post("/api/auth/mfa/enable", json={"method": "totp", "code": code_now})
+    assert en.status_code == 200
+    backups = en.json()["backup_codes"]
+    assert len(backups) == 8 and en.json()["user"]["mfa_enabled"] is True
+
+    # Log out -> password login must require MFA step 2 (not issue session cookie prematurely)
+    client.post("/api/auth/logout")
+    step1 = client.post("/api/auth/login", json={"email": "port-sec@workcheck.example", "password": "Port-Strong-2026!"})
+    assert step1.status_code == 200 and step1.json()["mfa_required"] is True
+    assert client.get("/api/auth/me").status_code == 401
+
+    # Complete MFA with TOTP code
+    cid = step1.json()["challenge_id"]
+    assert client.post("/api/auth/mfa/verify", json={"challenge_id": cid, "code": "999999"}).status_code == 401
+    step2 = client.post("/api/auth/mfa/verify", json={"challenge_id": cid, "code": auth_security.totp_code(secret)})
+    assert step2.status_code == 200 and step2.json()["mfa_enabled"] is True
+    assert client.get("/api/auth/me").status_code == 200
+
+    # Sign out & verify single-use Backup Code works ONCE then cannot be reused
+    client.post("/api/auth/logout")
+    step1_b = client.post("/api/auth/login", json={"email": "port-sec@workcheck.example", "password": "Port-Strong-2026!"})
+    cid_b = step1_b.json()["challenge_id"]
+    assert client.post("/api/auth/mfa/verify", json={"challenge_id": cid_b, "code": backups[0]}).status_code == 200
+
+    client.post("/api/auth/logout")
+    step1_c = client.post("/api/auth/login", json={"email": "port-sec@workcheck.example", "password": "Port-Strong-2026!"})
+    cid_c = step1_c.json()["challenge_id"]
+    assert client.post("/api/auth/mfa/verify", json={"challenge_id": cid_c, "code": backups[0]}).status_code == 401
+    assert client.post("/api/auth/mfa/verify", json={"challenge_id": cid_c, "code": backups[1]}).status_code == 200
+
+    # Disabling 2FA rejects wrong secret (401) and accepts valid current password
+    assert client.post("/api/auth/mfa/disable", json={"password": "Wrong-Password", "code": "Wrong-Password"}).status_code == 401
+    dis = client.post("/api/auth/mfa/disable", json={"password": "Port-Strong-2026!"})
+    assert dis.status_code == 200 and dis.json()["user"]["mfa_enabled"] is False
+
+
+def test_email_2fa_forgot_password_google_preferences_and_prod_failclosed(client, monkeypatch):
+    # Forgot password OTP reset on seeded clinic account using phone number (9876500002 -> clinic@workcheck.demo)
+    fp_req = client.post("/api/auth/forgot/request", json={"identity": "9876500002"})
+    assert fp_req.status_code == 200
+    fp_reset = client.post(
+        "/api/auth/forgot/reset",
+        json={"challenge_id": fp_req.json()["challenge_id"], "code": fp_req.json()["preview_code"], "new_password": "Reset-Clinic-2026!"},
+    )
+    assert fp_reset.status_code == 200 and fp_reset.json()["email"] == "clinic@workcheck.demo"
+
+    # Link Google & enable Email 2FA
+    g_link = client.post("/api/auth/google/link", json={"demo_email": "clinic@workcheck.demo"})
+    assert g_link.status_code == 200 and "google" in g_link.json()["user"]["auth_providers"]
+
+    em2fa_req = client.post("/api/auth/mfa/setup/send-code?method=email")
+    assert em2fa_req.status_code == 200
+    em2fa_on = client.post(
+        "/api/auth/mfa/enable",
+        json={"method": "email", "challenge_id": em2fa_req.json()["challenge_id"], "code": em2fa_req.json()["preview_code"]},
+    )
+    assert em2fa_on.status_code == 200 and em2fa_on.json()["user"]["mfa_method"] == "email"
+
+    # Preferences & other-session revocation
+    pref = client.post("/api/auth/preferences", json={"lang": "gu", "alert_heat": True, "alert_dust": True, "alert_medical": False, "emergency_contact": "108 Kachchh"})
+    assert pref.status_code == 200 and pref.json()["preferences"]["lang"] == "gu"
+    sec_state = client.get("/api/auth/security").json()
+    assert sec_state["preferences"]["emergency_contact"] == "108 Kachchh"
+    assert client.post("/api/auth/sessions/revoke-others").status_code == 200
+
+    # Google Sign-In respects Email 2FA + mfa/resend
+    client.post("/api/auth/logout")
+    g_step1 = client.post("/api/auth/google", json={"demo_email": "clinic@workcheck.demo"})
+    assert g_step1.status_code == 200 and g_step1.json()["mfa_required"] is True
+    resend = client.post("/api/auth/mfa/resend", json={"challenge_id": g_step1.json()["challenge_id"]})
+    assert resend.status_code == 200
+    g_step2 = client.post("/api/auth/mfa/verify", json={"challenge_id": resend.json()["challenge_id"], "code": resend.json()["preview_code"]})
+    assert g_step2.status_code == 200 and g_step2.json()["email"] == "clinic@workcheck.demo"
+
+    # Fail-closed invariant in production when SMTP/Resend & Firebase are not configured:
+    # must NEVER return preview_code in production!
+    monkeypatch.setattr(auth_security, "ENV", "production")
+    monkeypatch.setattr(auth_security, "DEMO", False)
+    for k in ("WC_RESEND_API_KEY", "WC_SMTP_HOST", "WC_SMS_WEBHOOK_URL", "WC_FIREBASE_WEB_API_KEY", "WC_GOOGLE_CLIENT_ID"):
+        monkeypatch.delenv(k, raising=False)
+    assert client.post("/api/auth/email/send-verification", json={"email": "clinic@workcheck.demo"}).status_code == 503
+    assert client.post("/api/auth/google", json={"demo_email": "clinic@workcheck.demo"}).status_code == 503
+
 

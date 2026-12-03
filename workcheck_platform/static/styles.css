@@ -4617,3 +4617,180 @@ a.need:hover span { text-decoration: underline; text-decoration-color: var(--lin
   .pincode-bar { width: 100% }
   .pincode-bar input { flex: 1 1 auto; min-height: 44px }
 }
+
+/* Official Multi-Method Sign-In, OTP Verification, 2FA & Account Security Hub */
+.login-panel { width: min(410px, 100%) }
+.login-panel h2 { font-size: 28px; letter-spacing: -.025em }
+.login-panel .sub { margin: 3px 0 14px; font-size: 14px }
+.field-top { display: flex !important; justify-content: space-between; align-items: center; gap: 8px; }
+.field-top label { cursor: pointer; font-weight: 600; font-size: 13px; margin: 0; }
+.field-top .link-inline { font-size: 12px; font-weight: 600; }
+.auth-tabs { width: 100%; display: flex; margin: 0 0 14px; }
+.auth-tabs button { flex: 1 1 auto; font-size: 12.5px; padding: 7px 8px; text-align: center }
+.btn-google {
+  margin-top: 10px;
+  background: #fff;
+  color: var(--ink);
+  border: 1px solid var(--line-2);
+  box-shadow: 0 1px 2px rgba(20, 26, 51, .06);
+  justify-content: center;
+  gap: 9px;
+}
+.btn-google:hover { background: #f8f9ff; border-color: var(--accent) }
+.google-acc-list { display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 10px }
+.mfa-card { padding: 4px 0 }
+.demo-otp-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin: 10px 0 12px;
+  border-radius: 14px;
+  background: #eff2ff;
+  border: 1px dashed var(--accent);
+}
+.demo-otp-banner small { display: block; font-size: 11px; color: var(--ink-3); font-weight: 600 }
+.otp-code-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 17px; letter-spacing: .12em; color: var(--ink) }
+
+.side-sec-pill {
+  font-style: normal;
+  font-weight: 700;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+}
+.side-sec-pill.on { background: #dcfce7; color: #166534 }
+
+.sec-modal { min-height: 220px }
+.sec-tabs { width: 100%; display: flex; flex-wrap: wrap; border-radius: 16px; margin-bottom: 14px }
+.sec-tabs button { flex: 1 1 auto; font-size: 12px; padding: 7px 8px; text-align: center; white-space: nowrap }
+.sec-grid { display: grid; grid-template-columns: 1fr; gap: 12px }
+.sec-box {
+  background: var(--app);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 13px 14px;
+}
+.sec-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sec-box-head b { display: inline-flex; align-items: center; gap: 7px; font-size: 14px }
+.sec-inline-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 9px;
+  flex-wrap: wrap;
+}
+.sec-inline-row input {
+  flex: 1 1 170px;
+  min-height: 38px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: #fff;
+  font: inherit;
+  font-size: 13.5px;
+}
+.sec-stack { display: flex; flex-direction: column; gap: 8px; margin-top: 8px }
+.sec-stack input, .sec-stack select {
+  min-height: 38px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: #fff;
+  font: inherit;
+  font-size: 13.5px;
+}
+.sec-verify-area { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line-2) }
+.sec-hint { margin: 6px 0 0; font-size: 12px; color: var(--ink-3) }
+.sec-check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer }
+.sec-totp-wrap, .sec-totp-box {
+  display: grid;
+  grid-template-columns: 124px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line-2);
+}
+.sec-secret {
+  display: inline-block;
+  word-break: break-all;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 700;
+}
+.sec-totp-qr {
+  width: 124px;
+  height: 124px;
+  padding: 6px;
+  background: #fff;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+}
+.sec-totp-qr svg { width: 100%; height: 100%; display: block }
+.sec-backup-box {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  background: #fff;
+  border: 1px solid var(--line-2);
+}
+.sec-backup-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+.sec-backup-grid code {
+  display: block;
+  text-align: center;
+  padding: 5px 4px;
+  border-radius: 8px;
+  background: var(--app);
+  font-size: 12px;
+  font-weight: 700;
+}
+.sec-events {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  max-height: 170px;
+  overflow-y: auto;
+}
+.sec-event-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  padding: 5px 8px;
+  background: #fff;
+  border-radius: 8px;
+}
+.sec-event-row small { color: var(--ink-3) }
+
+@media (max-width: 760px) {
+  .auth-tabs button { min-height: 44px; font-size: 12px }
+  .sec-totp-wrap, .sec-totp-box { grid-template-columns: 1fr }
+  .sec-totp-qr { margin: 0 auto }
+  .sec-backup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .sec-inline-row button, .sec-inline-row input { min-height: 44px }
+}
+
+@media print {
+  .no-print, .side, .me-top, .lang, .checkin-card, .me-quick, .footer { display: none !important }
+  body { background: #fff !important }
+  .me { max-width: 100%; padding: 0 }
+  .health-pass-card { box-shadow: none !important; border: 2px solid #141a33 !important }
+}

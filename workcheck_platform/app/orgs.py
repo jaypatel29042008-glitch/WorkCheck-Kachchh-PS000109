@@ -76,14 +76,15 @@ def register(payload: Register, request: Request, response: Response):
     if problem:
         raise HTTPException(400, problem)
     with db() as con:
-        if con.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
+        if con.execute("SELECT 1 FROM users WHERE email = ? OR phone = ?", (email, email)).fetchone():
             raise HTTPException(409, "An account with that email or number already exists. Sign in instead.")
         cur = con.execute("INSERT INTO organisations (name, kind, created_at) VALUES (?,?,?)", (payload.org_name.strip(), payload.org_kind, now().isoformat()))
         org_id = cur.lastrowid
         site_id = con.execute("INSERT INTO sites (org_id, name, location_id, created_at) VALUES (?,?,?,?)", (org_id, payload.site_name.strip(), payload.location_id, now().isoformat())).lastrowid
         stamp = now().isoformat()
-        user_id = con.execute("INSERT INTO users (email, password_hash, role, display_name, org_id, site_id, created_at, consent_version, consent_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                              (email, hash_password(payload.password), "supervisor", payload.admin_name.strip(), org_id, site_id, stamp, CONSENT_VERSION, stamp)).lastrowid
+        phone_val = email if email.isdigit() else None
+        user_id = con.execute("INSERT INTO users (email, phone, password_hash, role, display_name, org_id, site_id, created_at, consent_version, consent_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                              (email, phone_val, hash_password(payload.password), "supervisor", payload.admin_name.strip(), org_id, site_id, stamp, CONSENT_VERSION, stamp)).lastrowid
         con.execute("UPDATE organisations SET created_by = ? WHERE id = ?", (user_id, org_id))
         token = open_session(con, user_id)
         log_action(con, user_id, "org_register")
@@ -203,14 +204,15 @@ def join(code: str, payload: Join, request: Request, response: Response):
         raise HTTPException(400, problem)
     with db() as con:
         inv = valid_invite(code, con)
-        if con.execute("SELECT 1 FROM users WHERE email = ?", (identity,)).fetchone():
+        if con.execute("SELECT 1 FROM users WHERE email = ? OR phone = ?", (identity, identity)).fetchone():
             raise HTTPException(409, "An account with that email or number already exists. Sign in instead.")
         worker_id = None
         if inv["role"] == "worker":
             worker_id = new_worker_id(con)
         stamp = now().isoformat()
-        user_id = con.execute("INSERT INTO users (email, password_hash, role, display_name, worker_id, org_id, site_id, created_at, consent_version, consent_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                              (identity, hash_password(payload.password), inv["role"], payload.name.strip(), worker_id, inv["org_id"], inv["site_id"], stamp, CONSENT_VERSION, stamp)).lastrowid
+        phone_val = identity if identity.isdigit() else None
+        user_id = con.execute("INSERT INTO users (email, phone, password_hash, role, display_name, worker_id, org_id, site_id, created_at, consent_version, consent_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                              (identity, phone_val, hash_password(payload.password), inv["role"], payload.name.strip(), worker_id, inv["org_id"], inv["site_id"], stamp, CONSENT_VERSION, stamp)).lastrowid
         if worker_id:
             con.execute("INSERT INTO org_workers (id, org_id, site_id, user_id, name, age, phone, job_id, joined_at, consent_version, consent_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                         (worker_id, inv["org_id"], inv["site_id"], user_id, payload.name.strip(), payload.age, identity if identity.isdigit() else None, inv["job_id"], today(), CONSENT_VERSION, stamp))

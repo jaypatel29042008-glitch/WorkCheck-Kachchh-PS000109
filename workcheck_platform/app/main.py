@@ -163,6 +163,9 @@ if ALLOWED_HOSTS:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 
 
+from .auth_security import find_user_by_identity, issue_mfa_or_session, provider_capabilities, router as auth_router  # noqa: E402
+
+
 @app.get("/api/auth/options")
 def auth_options(request: Request):
     session_user = None
@@ -172,7 +175,14 @@ def auth_options(request: Request):
             row = con.execute("SELECT u.*, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?", (hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
             if row is not None and row["expires_at"] >= now().isoformat():
                 session_user = public_user(dict(row), con)
-    return {"demo": DEMO, "env": ENV, "consent_version": CONSENT_VERSION, "authenticated": session_user is not None, "user": session_user}
+    return {
+        "demo": DEMO,
+        "env": ENV,
+        "consent_version": CONSENT_VERSION,
+        "authenticated": session_user is not None,
+        "user": session_user,
+        "providers": provider_capabilities(),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -181,9 +191,8 @@ def auth_options(request: Request):
 @app.post("/api/auth/login")
 def login(payload: Login, request: Request, response: Response):
     limit(LOGIN_LIMIT, request, "sign-in attempts")
-    email = normalise_identity(payload.email)
     with db() as con:
-        user = con.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        user = find_user_by_identity(con, payload.email)
         if user is not None and user["locked_until"] and user["locked_until"] > now().isoformat():
             raise HTTPException(429, f"Too many failed attempts. Try again in {LOCK_MINUTES} minutes.")
         if user is None or not password_ok(payload.password, user["password_hash"]):
@@ -193,11 +202,7 @@ def login(payload: Login, request: Request, response: Response):
                 con.execute("UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?", (0 if locked else failed, locked, user["id"]))
                 con.commit()  # The exception below would otherwise roll this back.
             raise HTTPException(401, "That email or password is not right.")
-        token = open_session(con, user["id"])
-        con.execute("UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?", (user["id"],))
-        log_action(con, user["id"], "login")
-        set_cookie(response, token)
-        return public_user(dict(user), con)
+        return issue_mfa_or_session(con, user, response, action="login")
 
 
 @app.post("/api/auth/logout")
@@ -1413,6 +1418,7 @@ def heat_jobs_table():
 
 from .orgs import router as orgs_router  # noqa: E402  (routers need the helpers above)
 from .trackers import router as trackers_router  # noqa: E402
+app.include_router(auth_router)
 app.include_router(orgs_router)
 app.include_router(trackers_router)
 

@@ -1,0 +1,63 @@
+# WorkCheck Kachchh — Production Auth, Firebase, Cloudflare & Custom Domain Guide
+
+This repository ships two synchronized runtime modes from one shared codebase:
+
+1. **FastAPI + SQLite Platform (`workcheck_platform/`)** — full multi-tenant backend with HTTP-only session cookies, CSRF protection, rate limiting, RFC-6238 Authenticator App 2FA (TOTP + single-use backup codes), SHA-256 OTP challenges, Google/Firebase ID-token verification, and Email/SMS adapters.
+2. **Static GitHub Pages + Browser Sandbox (`index.html` + `js/`)** — runs offline-capable via `sql.js` + `localStorage` (`js/demo_runtime.js`) for jury demos, AND supports saving your own **Firebase Spark Web App config** (`apiKey`, `projectId`, `authDomain`) in **Security Hub → Domain & Cloud**.
+
+---
+
+## 1. Connecting Live Google Sign-In & Email Verification (Firebase Spark — ₹0 Free Tier)
+
+1. Go to [Firebase Console](https://console.firebase.google.com/) → **Create project** (Spark free plan, no billing card required).
+2. Under **Authentication → Sign-in method**, enable:
+   - **Google** (add your authorised domains: `jaypatel29042008-glitch.github.io`, `127.0.0.1`, plus your custom domain).
+   - **Email/Password** and **Email link**.
+3. Copy your Web App credentials (`apiKey`, `projectId`, `authDomain`):
+   - **FastAPI server env vars**:
+     ```powershell
+     $env:WC_FIREBASE_WEB_API_KEY="AIza..."
+     $env:WC_FIREBASE_PROJECT_ID="workcheck-kachchh"
+     $env:WC_FIREBASE_AUTH_DOMAIN="workcheck-kachchh.firebaseapp.com"
+     $env:WC_GOOGLE_CLIENT_ID="1234567890-abc.apps.googleusercontent.com"
+     ```
+   - **Static GitHub Pages client**: click the Shield icon in the sidebar/top bar → **Domain & Cloud** → enter `apiKey`, `projectId`, `authDomain` → **Save Client Firebase Config**.
+
+---
+
+## 2. Live Email OTP & SMS OTP Delivery (`WC_*` Environment Variables)
+
+When email/SMS gateways are NOT configured in dev/demo mode, OTP codes are shown safely inside the inline **Demo Inbox Preview** card so jury members can test end-to-end flows immediately. In strict production (`WC_ENV=production` & `WC_DEMO=0`), demo OTP previews are **fail-closed** (`503`) unless live delivery is configured:
+
+- **Resend / SMTP Email**:
+  ```powershell
+  $env:WC_RESEND_API_KEY="re_..."          # or Gmail App Password via SMTP:
+  $env:WC_SMTP_HOST="smtp.gmail.com"
+  $env:WC_SMTP_PORT="587"
+  $env:WC_SMTP_USER="your-address@gmail.com"
+  $env:WC_SMTP_PASS="16-char-app-password"
+  $env:WC_MAIL_FROM="noreply@yourdomain.me"
+  ```
+- **SMS OTP Webhook (Fast2SMS / MSG91 / Twilio bridge)**:
+  ```powershell
+  $env:WC_SMS_WEBHOOK_URL="https://your-sms-relay.workers.dev/send-otp"
+  $env:WC_SMS_WEBHOOK_TOKEN="bearer-secret"
+  ```
+- **2-Step Verification (TOTP Authenticator)**: Works 100% offline/free out of the box using RFC-6238 SHA-1 HMAC QR codes compatible with **Google Authenticator**, **Microsoft Authenticator**, and **Authy**, plus 8 single-use recovery backup codes.
+
+---
+
+## 3. Free Custom Domain + Cloudflare Proxy & Security Setup
+
+- **GitHub Student Developer Pack Free Domains**:
+  - **`.me`** — 1 year free via **Namecheap (`nc.me`)**
+  - **`.tech`** — 1 year free via **.TECH**
+  - **`.is-a.dev`** — permanent free developer subdomain via GitHub PR
+  - *(Note: `.com` domains are discounted in Student Pack partners, not $0 free; use `.me`/`.tech`/`is-a.dev` or `.pages.dev` for zero-cost hosting.)*
+- **GitHub Pages DNS Wiring**:
+  1. Point your domain DNS at Cloudflare (`Free Plan` -> free Universal SSL, DDoS shield, WAF & Turnstile):
+     - **Subdomain (`www` / `app`)**: `CNAME` → `jaypatel29042008-glitch.github.io`
+     - **Apex (`@`)**: 4 `A` records → `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`
+  2. In GitHub repo **Settings → Pages → Custom domain**, enter your domain and enable **Enforce HTTPS**.
+- **Cloudflare Pages Alternative (Zero-Config Backup)**:
+  Deploy the repo root directly to Cloudflare Pages (unlimited bandwidth, zero server maintenance) — static architecture (`index.html`, `js/`, `styles.css`, `sw.js`, `mock_data.js`) works identically on both GitHub Pages and `*.pages.dev`.

@@ -83,6 +83,7 @@ async function renderSetup() {
         const res = await api("/api/org/register", { method: "POST", body: { ...v, password: $("#ob-password").value } });
         S.user = res.user;
         S.welcome = true;
+        toast("Workplace created! Verify email/phone & enable 2FA from Security Hub anytime.", "good");
         $("#app").innerHTML = "";
         location.hash = "#/team";
       } catch (err) { formError(form, err); btn.disabled = false; }
@@ -128,6 +129,7 @@ async function renderJoin(code) {
         try {
           const res = await api(`/api/join/${encodeURIComponent(value)}`, { method: "POST", body: { name: $("#ob-name").value.trim(), identity: $("#ob-email").value.trim(), password: $("#ob-password").value, age } });
           S.user = res.user;
+          toast("Joined workplace! Verify your mobile/email & turn on 2FA in Security Hub.", "good");
           $("#app").innerHTML = "";
           location.hash = `#/${NAV[S.user.role][0][0]}`;
         } catch (err) { formError(form, err.status === 422 ? new Error("Check your name, number and password, then try again.") : err); btn.disabled = false; }

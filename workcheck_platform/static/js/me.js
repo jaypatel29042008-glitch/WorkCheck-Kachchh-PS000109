@@ -98,9 +98,12 @@ function renderMe() {
   const statutoryText = p.statutory_text;
 
   $("#app").innerHTML = `<main class="me" id="main" tabindex="-1">
-    <header class="me-top">
+    <header class="me-top no-print">
       ${logo()}
-      <button class="icon-btn" id="sign-out" type="button" aria-label="${esc(t.signout)}">${ic("logout", 18)}</button>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button class="icon-btn" id="open-security" type="button" aria-label="Security &amp; 2FA" data-tip="Verify Email/Phone &amp; 2-Step Verification">${ic(S.user.mfa_enabled ? "shield-check" : "shield-lock", 18)}</button>
+        <button class="icon-btn" id="sign-out" type="button" aria-label="${esc(t.signout)}">${ic("logout", 18)}</button>
+      </div>
     </header>
 
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
@@ -137,7 +140,10 @@ function renderMe() {
               <p class="sub">${esc(org ? (S.user.org ? S.user.org.name : "") : t.passSub)}</p>
             </div>
           </div>
-          ${org ? "" : `<span class="pill none sm" style="font-weight:700">Test pass</span>`}
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            ${org ? "" : `<span class="pill none sm" style="font-weight:700">Test pass</span>`}
+            <button type="button" class="btn btn-ghost btn-sm no-print" id="me-print-pass">${ic("file-text", 14, 2)} Print</button>
+          </div>
         </div>
 
         <div class="pass-id-box">
@@ -256,6 +262,10 @@ function renderMe() {
     qrContainer.innerHTML = qr.createSvgTag({ cellSize: 3.8, margin: 0, scalable: true });
   }
 
+  const secBtn = $("#open-security");
+  if (secBtn && window.openSecurityModal) secBtn.addEventListener("click", () => openSecurityModal("methods"));
+  const printBtn = $("#me-print-pass");
+  if (printBtn) printBtn.addEventListener("click", () => window.print());
   $("#sign-out").addEventListener("click", signOut);
   if (window.wireSiteFooter) wireSiteFooter($("#app"));
 

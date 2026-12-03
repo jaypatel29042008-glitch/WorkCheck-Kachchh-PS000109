@@ -32,9 +32,77 @@ const TEST_ACCOUNTS = [
   ["worker@workcheck.demo", "Demo-Worker-2026", "Worker", "Own record only", "heartbeat"],
 ];
 
+const GOOGLE_G_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.3-1.6 3.9-5.4 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12Z"/><path fill="#4285F4" d="M12 21.5c2.6 0 4.8-.9 6.4-2.4l-3.1-2.5c-.8.6-1.9 1-3.3 1-2.5 0-4.7-1.7-5.5-4.1l-3.2 2.5c1.5 3.2 4.8 5.5 8.7 5.5Z"/><path fill="#FBBC05" d="M6.5 13.5c-.2-.6-.3-1.2-.3-1.8s.1-1.2.3-1.8L3.3 7.4C2.8 8.7 2.5 10.1 2.5 11.7s.3 3 .8 4.3l3.2-2.5Z"/><path fill="#34A853" d="M12 6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.6 2.5 12 2.5c-3.9 0-7.2 2.3-8.7 5.5l3.2 2.5C7.3 7.7 9.5 6 12 6Z"/></svg>`;
+
 function renderLogin() {
   runCleanup();
   S.page = null;
+  let authOpts = { demo: true, providers: {} };
+  let mode = "password"; // "password" | "otp" | "forgot"
+  let otpChallenge = null;
+  let forgotChallenge = null;
+  let mfaChallenge = null;
+
+  const finishSignIn = (user) => {
+    S.user = user;
+    $("#app").innerHTML = "";
+    if (location.hash.length > 2 && !location.hash.startsWith("#/login")) route();
+    else location.hash = `#/${NAV[S.user.role][0][0]}`;
+  };
+
+  const openGoogleChooser = () => {
+    const prov = authOpts.providers || {};
+    const fbCfg = prov.firebase_config || null;
+    const modal = openModal(`
+      <h2 style="display:flex;align-items:center;gap:9px;">${GOOGLE_G_SVG} Continue with Google</h2>
+      <p class="sub">${prov.firebase_configured ? "Firebase Identity Platform is configured. Verify with a Firebase ID token or choose a linked test identity below." : "Choose your WorkCheck Google-linked account (demo sandbox) or enter a linked workspace Google email."}</p>
+      <div class="google-acc-list">
+        ${TEST_ACCOUNTS.map(([em, , n, d, icn]) => `
+          <button type="button" class="test-acc google-pick" data-g-email="${esc(em)}">
+            <span class="round sm bg-indigo">${ic(icn, 16, 2)}</span>
+            <span><b>${esc(n)} · ${esc(em)}</b><small>${esc(d)}</small></span>
+          </button>`).join("")}
+      </div>
+      <form id="g-custom-form" class="sec-stack" style="margin-top:12px" novalidate>
+        <div class="divider"><span>Or enter linked Google email${prov.firebase_configured || prov.google_client_id ? " / ID token" : ""}</span></div>
+        <div class="sec-inline-row">
+          <input id="g-custom-email" type="text" placeholder="${fbCfg ? "Firebase ID token or linked email" : "Linked workspace Google email"}">
+          <button type="submit" class="btn btn-ink btn-sm">Continue</button>
+        </div>
+        <p class="form-error" id="g-err" role="alert" hidden></p>
+      </form>
+    `, "Continue with Google");
+
+    const runGoogle = async (payload) => {
+      const err = $("#g-err", modal.el);
+      if (err) err.hidden = true;
+      try {
+        const res = await api("/api/auth/google", { method: "POST", body: payload });
+        modal.close();
+        if (res && res.mfa_required) {
+          mfaChallenge = res;
+          drawCard();
+        } else {
+          finishSignIn(res);
+        }
+      } catch (e) {
+        if (err) { err.textContent = e.message; err.hidden = false; }
+      }
+    };
+
+    $$(".google-pick", modal.el).forEach((b) => b.addEventListener("click", () => runGoogle({ demo_email: b.dataset.gEmail })));
+    $("#g-custom-form", modal.el).addEventListener("submit", (e) => {
+      e.preventDefault();
+      const val = $("#g-custom-email", modal.el).value.trim();
+      if (!val) return;
+      if (val.split(".").length === 3 && val.length > 60) {
+        runGoogle(fbCfg ? { firebase_id_token: val } : { id_token: val });
+      } else {
+        runGoogle({ demo_email: val });
+      }
+    });
+  };
+
   $("#app").innerHTML = `<div class="login">
     <section class="login-art">
       ${SCENE}
@@ -47,51 +115,272 @@ function renderLogin() {
       <div class="float-card fc2"><span class="round sm bg-action t-action">${ic("temperature-sun", 16, 2)}</span><div><b>2.3 safe hours</b><span>Per shift, April to October</span></div></div>
     </section>
     <main class="login-form" id="main" tabindex="-1">
-      <form id="login-form" novalidate>
-        <h2>Sign in</h2>
-        <p class="sub">Use your WorkCheck account.</p>
-        <label class="field"><span>Email or mobile number</span><span class="input">${ic("mail", 18)}<input id="email" type="text" inputmode="email" autocomplete="username" placeholder="you@example.com" required></span></label>
-        <label class="field"><span>Password</span><span class="input">${ic("lock", 18)}<input id="password" type="password" autocomplete="current-password" placeholder="Your password" required><button type="button" class="icon-btn ghost" id="show-pw" aria-label="Show password">${ic("eye", 18)}</button></span></label>
-        <p class="form-error" id="login-error" role="alert" hidden></p>
-        <button class="btn btn-ink btn-full" id="login-go" type="submit">Sign in ${ic("arrow-right", 18, 2)}</button>
-        <div class="new-here"><a class="new-card" href="#/setup"><span class="round sm bg-indigo">${ic("building", 16, 2)}</span><span><b>New workplace</b><small>For owners</small></span>${ic("chevron-right", 16)}</a><a class="new-card" href="#/join"><span class="round sm bg-indigo">${ic("ticket", 16, 2)}</span><span><b>Join with a code</b><small>For your team</small></span>${ic("chevron-right", 16)}</a></div>
-        <div id="demo-wrap">
-          <div class="divider"><span>Try a test account</span></div>
-          <div class="test-accounts">${TEST_ACCOUNTS.map(([e, p, n, d, i], k) => `<button type="button" class="test-acc" data-k="${k}"><span class="round sm bg-indigo">${ic(i, 16, 2)}</span><span><b>${n}</b><small>${d}</small></span></button>`).join("")}</div>
-        </div>
-        <p class="fine">All workers here are fictional. Test accounts work only when demo mode is enabled.${window.WORKCHECK_STATIC_DATA ? " Running in browser demo mode (saves locally in this browser)." : ""} <button type="button" class="link-inline" id="login-privacy">Privacy &amp; DPDP Notice</button></p>
-      </form>
+      <div class="login-panel" id="login-card-inner"></div>
     </main>
   </div>`;
-  api("/api/auth/options").then((opts) => {
-    const wrap = $("#demo-wrap");
-    if (wrap && opts && opts.demo === false) wrap.hidden = true;
-  }).catch(() => { });
-  const privBtn = $("#login-privacy");
-  if (privBtn && window.openLegalModal) privBtn.addEventListener("click", () => openLegalModal("privacy"));
-  const form = $("#login-form");
-  const go = async (email, password) => {
-    const err = $("#login-error"), btn = $("#login-go");
-    err.hidden = true; btn.disabled = true;
-    try {
-      S.user = await api("/api/auth/login", { method: "POST", body: { email, password } });
-      $("#app").innerHTML = "";
-      if (location.hash.length > 2 && !location.hash.startsWith("#/login")) route();
-      else { location.hash = `#/${NAV[S.user.role][0][0]}`; }
-    } catch (e) {
-      err.textContent = e.message; err.hidden = false; btn.disabled = false;
+
+  const card = $("#login-card-inner");
+
+  const drawCard = () => {
+    if (mfaChallenge) {
+      const mLabel = mfaChallenge.method === "totp"
+        ? "Authenticator App (6-digit TOTP)"
+        : (mfaChallenge.method === "sms"
+          ? `Mobile SMS OTP (${mfaChallenge.masked_target || ""})`
+          : `Email 2FA Code (${mfaChallenge.masked_target || ""})`);
+      card.innerHTML = `
+        <form id="mfa-form" class="mfa-card" novalidate>
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
+            <span class="round sm bg-indigo">${ic("shield-check", 18, 2)}</span>
+            <div>
+              <h2 style="margin:0;font-size:24px;">2-Step Verification</h2>
+              <p class="sub" style="margin:2px 0 0">${esc(mLabel)}</p>
+            </div>
+          </div>
+          ${typeof maskDemoBanner === "function" ? maskDemoBanner(mfaChallenge, "2-Step code") : ""}
+          <label class="field">
+            <span>Enter 6-digit code or backup recovery code</span>
+            <span class="input">${ic("key", 18)}<input id="mfa-code" type="text" autocomplete="one-time-code" placeholder="123456 or ABCD-EFGH" required></span>
+          </label>
+          <p class="form-error" id="login-error" role="alert" hidden></p>
+          <button class="btn btn-ink btn-full" id="mfa-verify" type="submit">Verify &amp; Sign in ${ic("arrow-right", 18, 2)}</button>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:8px;flex-wrap:wrap">
+            ${mfaChallenge.method !== "totp" ? `<button type="button" class="link-inline" id="mfa-resend">Resend verification code</button>` : `<span class="fine" style="margin:0">Use Google Authenticator, Authy, or a recovery code</span>`}
+            <button type="button" class="link-inline" id="mfa-cancel">Use another account</button>
+          </div>
+        </form>`;
+      if (typeof wireCodeFill === "function") wireCodeFill(card, "#mfa-code");
+      const inp = $("#mfa-code", card);
+      if (inp) inp.focus();
+      $("#mfa-cancel", card).addEventListener("click", () => { mfaChallenge = null; drawCard(); });
+      const resend = $("#mfa-resend", card);
+      if (resend) {
+        resend.addEventListener("click", async () => {
+          try {
+            const nextCh = await api("/api/auth/mfa/resend", { method: "POST", body: { challenge_id: mfaChallenge.challenge_id } });
+            mfaChallenge = { ...nextCh, mfa_required: true, method: mfaChallenge.method };
+            drawCard();
+            toast("New 2-step code issued.");
+          } catch (e) {
+            const err = $("#login-error", card); err.textContent = e.message; err.hidden = false;
+          }
+        });
+      }
+      $("#mfa-form", card).addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const err = $("#login-error", card), btn = $("#mfa-verify", card);
+        err.hidden = true; btn.disabled = true;
+        try {
+          const user = await api("/api/auth/mfa/verify", { method: "POST", body: { challenge_id: mfaChallenge.challenge_id, code: $("#mfa-code", card).value.trim() } });
+          finishSignIn(user);
+        } catch (ex) {
+          err.textContent = ex.message; err.hidden = false; btn.disabled = false;
+        }
+      });
+      return;
+    }
+
+    const tabsHtml = `
+      <div class="auth-tabs seg" role="tablist" aria-label="Sign in method">
+        <button type="button" data-auth-mode="password" class="${mode === "password" ? "on" : ""}">Password</button>
+        <button type="button" data-auth-mode="otp" class="${mode === "otp" ? "on" : ""}">Email / Phone OTP</button>
+        <button type="button" data-auth-mode="forgot" class="${mode === "forgot" ? "on" : ""}">Reset Password</button>
+      </div>`;
+
+    let mainFormHtml = "";
+    if (mode === "password") {
+      mainFormHtml = `
+        <form id="login-form" novalidate>
+          <h2>Sign in</h2>
+          <p class="sub">Use your email, mobile number, Google, or 2-step verification.</p>
+          ${tabsHtml}
+          <label class="field"><span>Email or mobile number</span><span class="input">${ic("mail", 18)}<input id="email" type="text" inputmode="email" autocomplete="username" placeholder="you@example.com or 9876543210" required></span></label>
+          <div class="field">
+            <span class="field-top"><label for="password">Password</label><button type="button" class="link-inline" id="open-forgot">Forgot password?</button></span>
+            <span class="input">${ic("lock", 18)}<input id="password" type="password" autocomplete="current-password" placeholder="Your password" required><button type="button" class="icon-btn ghost" id="show-pw" aria-label="Show password">${ic("eye", 18)}</button></span>
+          </div>
+          <p class="form-error" id="login-error" role="alert" hidden></p>
+          <button class="btn btn-ink btn-full" id="login-go" type="submit">Sign in ${ic("arrow-right", 18, 2)}</button>
+          <button class="btn btn-google btn-full" id="google-signin" type="button">${GOOGLE_G_SVG} Continue with Google</button>
+        </form>`;
+    } else if (mode === "otp") {
+      mainFormHtml = `
+        <form id="otp-form" novalidate>
+          <h2>OTP Sign in</h2>
+          <p class="sub">Sign in with a 6-digit code sent to your email or mobile.</p>
+          ${tabsHtml}
+          <label class="field"><span>Registered email or 10-digit mobile</span><span class="input">${ic("phone", 18)}<input id="otp-identity" type="text" value="${esc(otpChallenge ? (otpChallenge._identity || "") : "")}" placeholder="worker@workcheck.demo or 9876500004" required ${otpChallenge ? "readonly" : ""}></span></label>
+          ${otpChallenge ? `
+            ${typeof maskDemoBanner === "function" ? maskDemoBanner(otpChallenge, "Sign-in OTP") : ""}
+            <label class="field"><span>6-digit OTP code</span><span class="input">${ic("key", 18)}<input id="otp-code" type="text" inputmode="numeric" maxlength="10" placeholder="Enter 6-digit OTP" required></span></label>
+            <p class="form-error" id="login-error" role="alert" hidden></p>
+            <button class="btn btn-ink btn-full" id="otp-verify" type="submit">Verify OTP &amp; Sign in ${ic("arrow-right", 18, 2)}</button>
+            <div style="display:flex;justify-content:space-between;margin-top:8px;">
+              <button type="button" class="link-inline" id="otp-resend">Resend OTP</button>
+              <button type="button" class="link-inline" id="otp-reset">Change email / number</button>
+            </div>
+          ` : `
+            <p class="form-error" id="login-error" role="alert" hidden></p>
+            <button class="btn btn-ink btn-full" id="otp-send" type="submit">Send verification OTP ${ic("send", 17, 2)}</button>
+          `}
+          <button class="btn btn-google btn-full" id="google-signin" type="button" style="margin-top:10px;">${GOOGLE_G_SVG} Continue with Google</button>
+        </form>`;
+    } else {
+      mainFormHtml = `
+        <form id="forgot-form" novalidate>
+          <h2>Reset Password</h2>
+          <p class="sub">Verify via Email or SMS OTP to set a new password.</p>
+          ${tabsHtml}
+          <label class="field"><span>Account email or mobile number</span><span class="input">${ic("mail", 18)}<input id="fp-identity" type="text" value="${esc(forgotChallenge ? (forgotChallenge._identity || "") : "")}" placeholder="you@example.com or 9876543210" required ${forgotChallenge ? "readonly" : ""}></span></label>
+          ${forgotChallenge ? `
+            ${typeof maskDemoBanner === "function" ? maskDemoBanner(forgotChallenge, "Reset OTP") : ""}
+            <label class="field"><span>6-digit verification code</span><span class="input">${ic("key", 18)}<input id="fp-code" type="text" inputmode="numeric" maxlength="10" placeholder="6-digit OTP" required></span></label>
+            <label class="field"><span>New password (8+ characters)</span><span class="input">${ic("lock", 18)}<input id="fp-new-pw" type="password" placeholder="At least 8 characters" required></span></label>
+            <p class="form-error" id="login-error" role="alert" hidden></p>
+            <button class="btn btn-ink btn-full" id="fp-submit" type="submit">Reset Password &amp; Sign in ${ic("arrow-right", 18, 2)}</button>
+            <div style="display:flex;justify-content:space-between;margin-top:8px;">
+              <button type="button" class="link-inline" id="fp-cancel">Start over</button>
+            </div>
+          ` : `
+            <p class="form-error" id="login-error" role="alert" hidden></p>
+            <button class="btn btn-ink btn-full" id="fp-send" type="submit">Send reset code ${ic("send", 17, 2)}</button>
+          `}
+        </form>`;
+    }
+
+    card.innerHTML = `
+      ${mainFormHtml}
+      <div class="new-here"><a class="new-card" href="#/setup"><span class="round sm bg-indigo">${ic("building", 16, 2)}</span><span><b>New workplace</b><small>For owners</small></span>${ic("chevron-right", 16)}</a><a class="new-card" href="#/join"><span class="round sm bg-indigo">${ic("ticket", 16, 2)}</span><span><b>Join with a code</b><small>For your team</small></span>${ic("chevron-right", 16)}</a></div>
+      <div id="demo-wrap"${authOpts.demo === false ? " hidden" : ""}>
+        <div class="divider"><span>Try a test account (Password, Phone OTP or Google)</span></div>
+        <div class="test-accounts">${TEST_ACCOUNTS.map(([e, p, n, d, i], k) => `<button type="button" class="test-acc" data-k="${k}"><span class="round sm bg-indigo">${ic(i, 16, 2)}</span><span><b>${n}</b><small>${d}</small></span></button>`).join("")}</div>
+      </div>
+      <p class="fine">All workers here are fictional. Test accounts work only when demo mode is enabled.${window.WORKCHECK_STATIC_DATA ? " Running in browser demo mode (saves locally in this browser)." : ""} <button type="button" class="link-inline" id="login-privacy">Privacy &amp; DPDP Notice</button></p>`;
+
+    $$("[data-auth-mode]", card).forEach((b) => b.addEventListener("click", () => {
+      mode = b.dataset.authMode;
+      drawCard();
+    }));
+    const privBtn = $("#login-privacy", card);
+    if (privBtn && window.openLegalModal) privBtn.addEventListener("click", () => openLegalModal("privacy"));
+    const googleBtn = $("#google-signin", card);
+    if (googleBtn) googleBtn.addEventListener("click", openGoogleChooser);
+
+    $$(".test-acc", card).forEach((b) => b.addEventListener("click", async () => {
+      const [email, password] = TEST_ACCOUNTS[Number(b.dataset.k)];
+      mode = "password";
+      drawCard();
+      $("#email", card).value = email;
+      $("#password", card).value = password;
+      const err = $("#login-error", card), btn = $("#login-go", card);
+      err.hidden = true; btn.disabled = true;
+      try {
+        const res = await api("/api/auth/login", { method: "POST", body: { email, password } });
+        if (res && res.mfa_required) { mfaChallenge = res; drawCard(); }
+        else finishSignIn(res);
+      } catch (ex) {
+        err.textContent = ex.message; err.hidden = false; btn.disabled = false;
+      }
+    }));
+
+    if (mode === "password") {
+      const forgotLink = $("#open-forgot", card);
+      if (forgotLink) forgotLink.addEventListener("click", () => { mode = "forgot"; drawCard(); });
+      $("#show-pw", card).addEventListener("click", (e) => {
+        const input = $("#password", card), show = input.type === "password";
+        input.type = show ? "text" : "password";
+        e.currentTarget.innerHTML = ic(show ? "eye-off" : "eye", 18);
+        e.currentTarget.setAttribute("aria-label", show ? "Hide password" : "Show password");
+      });
+      $("#login-form", card).addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const err = $("#login-error", card), btn = $("#login-go", card);
+        err.hidden = true; btn.disabled = true;
+        try {
+          const res = await api("/api/auth/login", { method: "POST", body: { email: $("#email", card).value, password: $("#password", card).value } });
+          if (res && res.mfa_required) { mfaChallenge = res; drawCard(); }
+          else finishSignIn(res);
+        } catch (ex) {
+          err.textContent = ex.message; err.hidden = false; btn.disabled = false;
+        }
+      });
+    } else if (mode === "otp") {
+      if (otpChallenge && typeof wireCodeFill === "function") wireCodeFill(card, "#otp-code");
+      const otpReset = $("#otp-reset", card);
+      if (otpReset) otpReset.addEventListener("click", () => { otpChallenge = null; drawCard(); });
+      const otpResend = $("#otp-resend", card);
+      if (otpResend) {
+        otpResend.addEventListener("click", async () => {
+          const err = $("#login-error", card); err.hidden = true;
+          try {
+            const res = await api("/api/auth/otp/login-request", { method: "POST", body: { identity: otpChallenge._identity } });
+            res._identity = otpChallenge._identity;
+            otpChallenge = res;
+            drawCard();
+            toast("New OTP generated.");
+          } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+        });
+      }
+      $("#otp-form", card).addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const err = $("#login-error", card); err.hidden = true;
+        if (!otpChallenge) {
+          const btn = $("#otp-send", card), ident = $("#otp-identity", card).value.trim();
+          btn.disabled = true;
+          try {
+            const res = await api("/api/auth/otp/login-request", { method: "POST", body: { identity: ident } });
+            res._identity = ident;
+            otpChallenge = res;
+            drawCard();
+          } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
+        } else {
+          const btn = $("#otp-verify", card); btn.disabled = true;
+          try {
+            const res = await api("/api/auth/otp/login-verify", { method: "POST", body: { challenge_id: otpChallenge.challenge_id, code: $("#otp-code", card).value.trim() } });
+            otpChallenge = null;
+            if (res && res.mfa_required) { mfaChallenge = res; drawCard(); }
+            else finishSignIn(res);
+          } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
+        }
+      });
+    } else {
+      if (forgotChallenge && typeof wireCodeFill === "function") wireCodeFill(card, "#fp-code");
+      const fpCancel = $("#fp-cancel", card);
+      if (fpCancel) fpCancel.addEventListener("click", () => { forgotChallenge = null; drawCard(); });
+      $("#forgot-form", card).addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const err = $("#login-error", card); err.hidden = true;
+        if (!forgotChallenge) {
+          const btn = $("#fp-send", card), ident = $("#fp-identity", card).value.trim();
+          btn.disabled = true;
+          try {
+            const res = await api("/api/auth/forgot/request", { method: "POST", body: { identity: ident } });
+            res._identity = ident;
+            forgotChallenge = res;
+            drawCard();
+          } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
+        } else {
+          const btn = $("#fp-submit", card); btn.disabled = true;
+          try {
+            const res = await api("/api/auth/forgot/reset", {
+              method: "POST",
+              body: { challenge_id: forgotChallenge.challenge_id, code: $("#fp-code", card).value.trim(), new_password: $("#fp-new-pw", card).value },
+            });
+            forgotChallenge = null;
+            toast("Password reset cleanly!", "good");
+            finishSignIn(res);
+          } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
+        }
+      });
     }
   };
-  form.addEventListener("submit", (e) => { e.preventDefault(); go($("#email").value, $("#password").value); });
-  $("#show-pw").addEventListener("click", (e) => {
-    const input = $("#password"), show = input.type === "password";
-    input.type = show ? "text" : "password";
-    e.currentTarget.innerHTML = ic(show ? "eye-off" : "eye", 18);
-    e.currentTarget.setAttribute("aria-label", show ? "Hide password" : "Show password");
-  });
-  $$(".test-acc").forEach((b) => b.addEventListener("click", () => {
-    const [email, password] = TEST_ACCOUNTS[Number(b.dataset.k)];
-    $("#email").value = email; $("#password").value = password;
-    go(email, password);
-  }));
+
+  drawCard();
+  api("/api/auth/options").then((opts) => {
+    if (opts) {
+      authOpts = opts;
+      const wrap = $("#demo-wrap", card);
+      if (wrap) wrap.hidden = (opts.demo === false);
+    }
+  }).catch(() => { });
 }

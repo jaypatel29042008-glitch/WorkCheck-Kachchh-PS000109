@@ -149,6 +149,12 @@ function _haversineKm(lat1, lon1, lat2, lon2) {
 async function api(path, options = {}) {
   const method = (options.method || "GET").toUpperCase();
 
+  const keepScreen401 = !S.user || [
+    "/api/auth/login", "/api/auth/me", "/api/auth/options",
+    "/api/auth/mfa/", "/api/auth/otp/", "/api/auth/google",
+    "/api/auth/forgot/", "/api/auth/email/", "/api/auth/phone/", "/api/auth/password",
+  ].some((p) => path.startsWith(p));
+
   // With a server, its answer is final: errors are shown, never replaced by demo data.
   if (!window.WORKCHECK_STATIC_DATA) {
     const init = { credentials: "same-origin", method, headers: { "X-Requested-With": "WorkCheck" } };
@@ -158,7 +164,7 @@ async function api(path, options = {}) {
     }
     const res = await fetch(path, init);
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401 && path !== "/api/auth/login" && path !== "/api/auth/me" && path !== "/api/auth/options") {
+    if (res.status === 401 && !keepScreen401) {
       S.user = null;
       renderLogin();
     }
@@ -178,7 +184,7 @@ async function api(path, options = {}) {
         talukaAliases: _TALUKA_ALIASES,
       });
     } catch (err) {
-      if (err && err.status === 401 && path !== "/api/auth/login" && path !== "/api/auth/me" && path !== "/api/auth/options") {
+      if (err && err.status === 401 && !keepScreen401) {
         S.user = null;
         renderLogin();
       }
@@ -387,12 +393,18 @@ function renderShell() {
       <nav aria-label="Main">${daily.map(link).join("")}${places.length ? `<span class="nav-label">Places and evidence</span>${places.map(link).join("")}` : ""}${all.length > 4 ? `<button type="button" class="nav-more" id="nav-more">${ic("list-check", 20)}<span>More</span></button>` : ""}</nav>
       <div class="side-user">
         <span class="av av2" aria-hidden="true">${esc(initials)}</span>
-        <div class="side-user-text"><b>${esc(S.user.name)}</b><span>${ROLE_NAMES[S.user.role]}</span></div>
+        <div class="side-user-text">
+          <b>${esc(S.user.name)}</b>
+          <span>${ROLE_NAMES[S.user.role]}${S.user.mfa_enabled ? ` &middot; <em class="side-sec-pill on">2FA</em>` : (!S.user.email_verified && !S.user.phone_verified ? ` &middot; <em class="side-sec-pill">Unverified</em>` : "")}</span>
+        </div>
+        <button class="icon-btn" id="open-security" type="button" aria-label="Account security &amp; 2FA" data-tip="Security, Email/Phone Verification &amp; 2FA">${ic(S.user.mfa_enabled ? "shield-check" : "shield-lock", 18)}</button>
         <button class="icon-btn" id="sign-out" type="button" aria-label="Sign out" data-tip="Sign out">${ic("logout", 18)}</button>
       </div>
     </aside>
     <main class="main" id="main" tabindex="-1"><div id="view"></div>${siteFooterHtml()}</main>
   </div>`;
+  const secBtn = $("#open-security");
+  if (secBtn && window.openSecurityModal) secBtn.addEventListener("click", () => openSecurityModal("methods"));
   $("#sign-out").addEventListener("click", signOut);
   wireSiteFooter($("#app"));
   const more = $("#nav-more");

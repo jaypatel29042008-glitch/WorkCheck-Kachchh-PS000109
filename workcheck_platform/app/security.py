@@ -22,7 +22,7 @@ CSP = "; ".join([
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
     "font-src 'self'",
-    "connect-src 'self' https://api.open-meteo.com https://air-quality-api.open-meteo.com https://api.postalpincode.in https://router.project-osrm.org",
+    "connect-src 'self' https://api.open-meteo.com https://air-quality-api.open-meteo.com https://api.postalpincode.in https://router.project-osrm.org https://oauth2.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com",
     "frame-src https://wokwi.com",  # The Wokwi node page embeds the team's simulator project.
     "object-src 'none'",
     "frame-ancestors 'none'",
@@ -100,6 +100,7 @@ class RateLimiter:
 LOGIN_LIMIT = RateLimiter(limit=20, window_seconds=600)
 SIGNUP_LIMIT = RateLimiter(limit=10, window_seconds=3600)
 JOIN_LIMIT = RateLimiter(limit=25, window_seconds=600)
+OTP_LIMIT = RateLimiter(limit=12, window_seconds=600)
 
 
 def client_ip(request: Request):

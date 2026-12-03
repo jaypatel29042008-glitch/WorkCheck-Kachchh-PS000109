@@ -4,6 +4,7 @@ Reference data is read-only (data/reference.db). Everything users create goes in
 """
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import sqlite3
@@ -118,9 +119,11 @@ def password_problem(password, identity=""):
 
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL, display_name TEXT NOT NULL, worker_id TEXT, failed_logins INTEGER NOT NULL DEFAULT 0, locked_until TEXT, org_id INTEGER, site_id INTEGER, created_at TEXT, consent_version TEXT, consent_at TEXT);
+CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL, display_name TEXT NOT NULL, worker_id TEXT, failed_logins INTEGER NOT NULL DEFAULT 0, locked_until TEXT, org_id INTEGER, site_id INTEGER, created_at TEXT, consent_version TEXT, consent_at TEXT, phone TEXT, google_sub TEXT, email_verified INTEGER NOT NULL DEFAULT 0, phone_verified INTEGER NOT NULL DEFAULT 0, mfa_enabled INTEGER NOT NULL DEFAULT 0, mfa_method TEXT NOT NULL DEFAULT 'totp', totp_secret TEXT, backup_codes_hash TEXT, auth_providers TEXT NOT NULL DEFAULT '["password"]');
 CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS access_log (id INTEGER PRIMARY KEY, at TEXT NOT NULL, user_id INTEGER NOT NULL, action TEXT NOT NULL, worker_id TEXT);
+CREATE TABLE IF NOT EXISTS auth_challenges (id TEXT PRIMARY KEY, user_id INTEGER, kind TEXT NOT NULL, target TEXT NOT NULL, code_hash TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 5, expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS user_preferences (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, lang TEXT NOT NULL DEFAULT 'en', alert_heat INTEGER NOT NULL DEFAULT 1, alert_dust INTEGER NOT NULL DEFAULT 1, alert_medical INTEGER NOT NULL DEFAULT 1, emergency_contact TEXT DEFAULT '', updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS condition_updates (id INTEGER PRIMARY KEY, at TEXT NOT NULL, user_id INTEGER NOT NULL, worker_id TEXT NOT NULL, condition TEXT NOT NULL, status TEXT NOT NULL, note TEXT);
 CREATE TABLE IF NOT EXISTS symptom_reports (id INTEGER PRIMARY KEY, at TEXT NOT NULL, user_id INTEGER NOT NULL, worker_id TEXT NOT NULL, symptom TEXT NOT NULL, urgent INTEGER NOT NULL, reviewed_at TEXT, org_id INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS readings (id INTEGER PRIMARY KEY, at TEXT NOT NULL, device_id TEXT NOT NULL, site_id TEXT NOT NULL, job_id TEXT, source TEXT NOT NULL, ambient_temp_c REAL NOT NULL, relative_humidity_pct REAL NOT NULL, globe_temp_c REAL, natural_wet_bulb_c REAL, pm2_5_ug_m3 REAL, pm10_0_ug_m3 REAL, uv_index REAL, noise_dba REAL, wbgt_c REAL NOT NULL, wbgt_method TEXT NOT NULL, forward_status TEXT, org_id INTEGER NOT NULL DEFAULT 1);
@@ -146,8 +149,19 @@ MIGRATIONS = {
     "symptom_reports": [("reviewed_at", "TEXT"), ("org_id", "INTEGER NOT NULL DEFAULT 1")],
     "readings": [("org_id", "INTEGER NOT NULL DEFAULT 1")],
     "device_controls": [("org_id", "INTEGER NOT NULL DEFAULT 1")],
-    "users": [("org_id", "INTEGER"), ("site_id", "INTEGER"), ("created_at", "TEXT"), ("consent_version", "TEXT"), ("consent_at", "TEXT")],
+    "users": [("org_id", "INTEGER"), ("site_id", "INTEGER"), ("created_at", "TEXT"), ("consent_version", "TEXT"), ("consent_at", "TEXT"),
+              ("phone", "TEXT"), ("google_sub", "TEXT"), ("email_verified", "INTEGER NOT NULL DEFAULT 0"),
+              ("phone_verified", "INTEGER NOT NULL DEFAULT 0"), ("mfa_enabled", "INTEGER NOT NULL DEFAULT 0"),
+              ("mfa_method", "TEXT NOT NULL DEFAULT 'totp'"), ("totp_secret", "TEXT"),
+              ("backup_codes_hash", "TEXT"), ("auth_providers", "TEXT NOT NULL DEFAULT '[\"password\"]'")],
     "org_workers": [("consent_version", "TEXT"), ("consent_at", "TEXT")],
+}
+
+DEMO_PHONES = {
+    "ddo@workcheck.demo": "9876500001",
+    "clinic@workcheck.demo": "9876500002",
+    "site@workcheck.demo": "9876500003",
+    "worker@workcheck.demo": "9876500004",
 }
 
 
@@ -166,7 +180,8 @@ def db():
         con.execute("INSERT INTO sites (org_id, name, location_id, created_at) VALUES (?,?,?,?)", (DEMO_ORG, "Little Rann pan 3", "little_rann_kutch", now().isoformat()))
     if DEMO and con.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
         for email, password, role, name, worker in DEMO_USERS:
-            con.execute("INSERT INTO users (email, password_hash, role, display_name, worker_id, org_id, created_at) VALUES (?,?,?,?,?,?,?)", (email, hash_password(password), role, name, worker, DEMO_ORG, now().isoformat()))
+            con.execute("INSERT INTO users (email, password_hash, role, display_name, worker_id, org_id, created_at, phone, email_verified, phone_verified) VALUES (?,?,?,?,?,?,?,?,1,1)",
+                        (email, hash_password(password), role, name, worker, DEMO_ORG, now().isoformat(), DEMO_PHONES.get(email)))
     con.commit()
     return con
 
@@ -225,7 +240,25 @@ def public_user(user, con=None):
         org = dict(row) if row else None
         if close:
             con.close()
-    return {"email": user["email"], "role": user["role"], "name": user["display_name"], "worker_id": user["worker_id"], "org": org}
+    raw_providers = user.get("auth_providers") or '["password"]'
+    try:
+        providers = json.loads(raw_providers) if isinstance(raw_providers, str) else list(raw_providers)
+    except Exception:
+        providers = ["password"]
+    return {
+        "email": user["email"],
+        "phone": user.get("phone"),
+        "role": user["role"],
+        "name": user["display_name"],
+        "worker_id": user["worker_id"],
+        "org": org,
+        "email_verified": bool(user.get("email_verified")),
+        "phone_verified": bool(user.get("phone_verified")),
+        "mfa_enabled": bool(user.get("mfa_enabled")),
+        "mfa_method": user.get("mfa_method") or "totp",
+        "google_linked": bool(user.get("google_sub")),
+        "auth_providers": providers,
+    }
 
 
 def log_action(con, user_id, action, worker_id=None):
