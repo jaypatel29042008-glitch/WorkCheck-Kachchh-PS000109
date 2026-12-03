@@ -390,6 +390,9 @@ function renderLogin() {
     if (privBtn && window.openLegalModal) privBtn.addEventListener("click", () => openLegalModal("privacy"));
     const googleBtn = $("#google-signin", card);
     if (googleBtn) googleBtn.addEventListener("click", openGoogleChooser);
+    $$("[data-open-gw]", card).forEach((b) => b.addEventListener("click", () => {
+      if (typeof openGatewayModal === "function") openGatewayModal(() => drawCard());
+    }));
 
     $$(".test-acc", card).forEach((b) => b.addEventListener("click", async () => {
       const [email, password] = TEST_ACCOUNTS[Number(b.dataset.k)];
@@ -514,9 +517,14 @@ function renderLogin() {
           btn.disabled = true;
           try {
             if (shouldUseFirebaseEmail(forgotChannel, ident)) {
-              await WC_FIREBASE.sendPasswordResetEmail(ident);
-              showFbStatusBanner("Password reset email sent", ident);
-              toast(`Firebase password reset email sent to ${ident}!`, "good");
+              const fbRes = await WC_FIREBASE.sendPasswordResetOrSignInLink(ident);
+              const title = fbRes && fbRes.mode === "email_link"
+                ? "Email sign-in & verification link sent"
+                : "Password reset email sent";
+              showFbStatusBanner(title, ident);
+              toast(fbRes && fbRes.mode === "email_link"
+                ? `No Firebase password set yet — sent sign-in link to ${ident}!`
+                : `Firebase password reset email sent to ${ident}!`, "good");
               btn.disabled = false;
               return;
             }

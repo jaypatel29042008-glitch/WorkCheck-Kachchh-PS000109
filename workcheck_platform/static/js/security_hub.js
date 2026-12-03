@@ -66,11 +66,14 @@ function otpStatusBanner(res, label = "Verification code sent") {
   if (!res || !res.challenge_id) return "";
   const isSms = res.channel === "sms";
   const tgt = res.masked_target || (isSms ? "your mobile" : "your email");
+  const isSbx = res.delivery_channel === "sandbox_inbox" || res.delivery_channel === "demo_preview";
   return `<div class="otp-status-banner" role="status">
     <span class="round sm bg-green t-green">${ic(isSms ? "phone" : "mail", 16, 2)}</span>
     <div>
-      <b>${esc(label)} via ${isSms ? "SMS" : "Email"}</b>
-      <small>Sent to <b>${esc(tgt)}</b>. ${res.delivery_channel === "sandbox_inbox" || res.delivery_channel === "demo_preview" ? "Check the Sandbox OTP notification popup at bottom-right." : `Check your ${isSms ? "SMS messages" : "inbox or spam folder"}.`} Never share your code.</small>
+      <b>${esc(isSbx ? `${label} (Sandbox preview)` : `${label} via ${isSms ? "SMS" : "Email"}`)}</b>
+      <small>${isSbx
+        ? `Preview code for <b>${esc(tgt)}</b> opened at bottom-right. <button type="button" class="link-inline" data-open-gw="1">Connect real ${isSms ? "Textbee SIM SMS" : "Gmail OTP"} &rarr;</button>`
+        : `Sent to <b>${esc(tgt)}</b>. Check your ${isSms ? "SMS messages" : "inbox or spam folder"}. Never share your code.`}</small>
     </div>
   </div>`;
 }
@@ -167,7 +170,7 @@ function openGatewayModal(onSaved) {
             <label class="field" style="margin-bottom:8px"><span>Google Apps Script Web App URL</span>
               <input id="gw-apps-url" type="url" value="${esc(cur.appsScriptUrl || "")}" placeholder="https://script.google.com/macros/s/.../exec">
             </label>
-            <label class="sec-check"><input type="checkbox" id="gw-apps-sms"${cur.appsScriptSmsEnabled ? " checked" : ""}><span>Also forward SMS OTP through Apps Script (requires <code>SMS_WEBHOOK_URL</code> in Script Properties)</span></label>
+            <label class="sec-check"><input type="checkbox" id="gw-apps-sms"${cur.appsScriptSmsEnabled ? " checked" : ""}><span>Also forward real +91 SMS OTP via Apps Script (add <code>TEXTBEE_API_KEY</code> + <code>TEXTBEE_DEVICE_ID</code> in Script Properties)</span></label>
           </div>
         ` : tab === "emailjs" ? `
           <div class="sec-box">
@@ -267,6 +270,7 @@ async function openSecurityModal(initialTab = "methods") {
 
   let activeTab = initialTab;
   let emailChallenge = null;
+  let fbEmailNotice = null;
   let phoneChallenge = null;
   let mfaSetupChallenge = null;
   let totpSetup = null;
@@ -307,6 +311,13 @@ async function openSecurityModal(initialTab = "methods") {
               <input type="email" id="sec-email-inp" value="${esc(String(u.email || "").includes("@") ? u.email : "")}" placeholder="you@example.com" aria-label="Email address">
               <button type="button" class="btn btn-ink btn-sm" id="sec-send-email">${emailChallenge ? "Resend code" : (u.email_verified ? "Re-verify / Update" : "Send verification")}</button>
             </div>
+            ${fbEmailNotice ? `<div class="otp-status-banner" role="status" style="margin-top:8px">
+              <span class="round sm bg-green t-green">${ic("mail", 16, 2)}</span>
+              <div>
+                <b>Verification email sent via Firebase</b>
+                <small>Sent to <b>${esc(fbEmailNotice)}</b>. Open your Gmail inbox (check Spam/Promotions too) and click the verification link.</small>
+              </div>
+            </div>` : ""}
             ${emailChallenge ? `<div class="sec-verify-area">
               ${otpStatusBanner(emailChallenge, "Email verification code sent")}
               <div class="sec-inline-row">
@@ -517,13 +528,34 @@ async function openSecurityModal(initialTab = "methods") {
 
     const gwBtn = $("#sec-open-gateway", host.el);
     if (gwBtn) gwBtn.addEventListener("click", () => { host.close(); openGatewayModal(() => openSecurityModal("cloud")); });
+    $$("[data-open-gw]", host.el).forEach((b) => b.addEventListener("click", () => {
+      host.close();
+      openGatewayModal(() => openSecurityModal(activeTab));
+    }));
 
     // Wire Email & Phone verification
     const sendEmailBtn = $("#sec-send-email", host.el);
     if (sendEmailBtn) {
       sendEmailBtn.addEventListener("click", async () => {
         try {
-          emailChallenge = await api("/api/auth/email/send-verification", { method: "POST", body: { email: $("#sec-email-inp", host.el).value.trim() } });
+          const emailVal = $("#sec-email-inp", host.el).value.trim();
+          const useFb = Boolean(
+            window.WORKCHECK_STATIC_DATA &&
+            window.WC_FIREBASE &&
+            WC_FIREBASE.isConfigured() &&
+            !WC_FIREBASE.hasLiveEmailOtpRelay(data.providers) &&
+            !WC_FIREBASE.isPlaceholderEmail(emailVal)
+          );
+          if (useFb) {
+            await WC_FIREBASE.sendSecurityVerificationEmail(emailVal);
+            fbEmailNotice = emailVal;
+            emailChallenge = null;
+            draw();
+            toast(`Real Firebase verification email sent to ${emailVal}!`, "good");
+            return;
+          }
+          fbEmailNotice = null;
+          emailChallenge = await api("/api/auth/email/send-verification", { method: "POST", body: { email: emailVal } });
           draw();
           pushSandboxOtpNotice(emailChallenge);
           toast("Verification code sent!");

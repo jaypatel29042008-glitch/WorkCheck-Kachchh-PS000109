@@ -1,5 +1,5 @@
 "use strict";
-const CACHE = "workcheck-shell-v8";
+const CACHE = "workcheck-shell-v9";
 const SHELL_URLS = [
   "./",
   "./index.html",
@@ -57,7 +57,7 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/api/") || url.pathname === "/health") return;
 
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: "no-store" })
       .then((res) => {
         if (res && res.status === 200 && res.type === "basic") {
           const copy = res.clone();

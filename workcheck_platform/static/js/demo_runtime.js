@@ -242,6 +242,25 @@
     list.unshift({ at: nowIso(), action, worker_id: (store.users[emailKey] && store.users[emailKey].user.worker_id) || null });
     store.access_logs[emailKey] = list.slice(0, 15);
   }
+  function applyVerifiedEmailToStore(store, acct, oldEmail, verifiedEmail) {
+    acct.user.email_verified = true;
+    if (verifiedEmail && verifiedEmail !== oldEmail) {
+      delete store.users[oldEmail];
+      acct.email = verifiedEmail;
+      acct.user.email = verifiedEmail;
+      store.users[verifiedEmail] = acct;
+      if (store.access_logs && store.access_logs[oldEmail]) {
+        store.access_logs[verifiedEmail] = store.access_logs[oldEmail];
+        delete store.access_logs[oldEmail];
+      }
+      if (store.preferences && store.preferences[oldEmail]) {
+        store.preferences[verifiedEmail] = store.preferences[oldEmail];
+        delete store.preferences[oldEmail];
+      }
+    }
+    logSecurityEvent(store, acct.email, "email_verified");
+    saveStore(store);
+  }
   function genSixDigit() {
     if (window.crypto && window.crypto.getRandomValues) {
       const buf = new Uint32Array(1);
@@ -1500,28 +1519,29 @@
       if (conflict && conflict[0] !== su.email) throw new ApiError(409, "That email is already linked to another account.");
       return await issueDemoChallenge(store, ApiError, "email_verify", target, su.email, "email", 900, "Email Verification");
     }
+    if (p === "/api/auth/firebase-verify-email" && method === "POST") {
+      const su = requireUser(store, ApiError);
+      const fbCfg = getFirebaseConfigDemo();
+      if (!body.firebase_id_token || !fbCfg || !fbCfg.apiKey) throw new ApiError(400, "Missing Firebase token.");
+      const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(fbCfg.apiKey)}`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken: body.firebase_id_token }),
+      });
+      const j = await res.json().catch(() => ({}));
+      const fu = j.users && j.users[0];
+      if (!fu || !fu.emailVerified) throw new ApiError(401, "Firebase email verification token is invalid or unverified.");
+      const verifiedEmail = normaliseIdentity(fu.email);
+      const conflict = findAcct(store, verifiedEmail);
+      if (conflict && conflict[0] !== su.email) throw new ApiError(409, "That email is already linked to another account.");
+      const acct = store.users[su.email];
+      applyVerifiedEmailToStore(store, acct, su.email, verifiedEmail);
+      return { ok: true, user: setSessionUser(acct.user, store) };
+    }
     if (p === "/api/auth/email/verify" && method === "POST") {
       const su = requireUser(store, ApiError);
       const ch = await verifyDemoChallenge(store, ApiError, body.challenge_id, "email_verify", body.code);
       if (ch.email_key !== su.email) throw new ApiError(403, "Verification session belongs to another account.");
       const acct = store.users[su.email];
-      acct.user.email_verified = true;
-      if (ch.target !== su.email) {
-        delete store.users[su.email];
-        acct.email = ch.target;
-        acct.user.email = ch.target;
-        store.users[ch.target] = acct;
-        if (store.access_logs && store.access_logs[su.email]) {
-          store.access_logs[ch.target] = store.access_logs[su.email];
-          delete store.access_logs[su.email];
-        }
-        if (store.preferences && store.preferences[su.email]) {
-          store.preferences[ch.target] = store.preferences[su.email];
-          delete store.preferences[su.email];
-        }
-      }
-      logSecurityEvent(store, acct.email, "email_verified");
-      saveStore(store);
+      applyVerifiedEmailToStore(store, acct, su.email, ch.target);
       return { ok: true, user: setSessionUser(acct.user, store) };
     }
     if (p === "/api/auth/phone/send-otp" && method === "POST") {

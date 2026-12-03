@@ -80,10 +80,25 @@ async function renderSetup() {
       const btn = $("#ob-next");
       btn.disabled = true;
       try {
-        const res = await api("/api/org/register", { method: "POST", body: { ...v, password: $("#ob-password").value } });
+        const pw = $("#ob-password").value;
+        const res = await api("/api/org/register", { method: "POST", body: { ...v, password: pw } });
         S.user = res.user;
         S.welcome = true;
-        toast("Workplace created! Verify email/phone & enable 2FA from Security Hub anytime.", "good");
+        let fbSent = false;
+        if (
+          window.WORKCHECK_STATIC_DATA &&
+          window.WC_FIREBASE &&
+          WC_FIREBASE.isConfigured() &&
+          !WC_FIREBASE.hasLiveEmailOtpRelay() &&
+          String(v.email || "").includes("@") &&
+          !WC_FIREBASE.isPlaceholderEmail(v.email)
+        ) {
+          try {
+            const rFb = await WC_FIREBASE.registerAndVerifyEmail(v.email, pw);
+            fbSent = Boolean(rFb && rFb.sent);
+          } catch { /* non-blocking if rate limited */ }
+        }
+        toast(fbSent ? `Workplace created! Verification email sent to ${v.email}.` : "Workplace created! Verify email/phone & enable 2FA from Security Hub anytime.", "good");
         $("#app").innerHTML = "";
         location.hash = "#/team";
       } catch (err) { formError(form, err); btn.disabled = false; }
@@ -127,9 +142,25 @@ async function renderJoin(code) {
         btn.disabled = true;
         const age = $("#ob-age") && $("#ob-age").value ? Number($("#ob-age").value) : null;
         try {
-          const res = await api(`/api/join/${encodeURIComponent(value)}`, { method: "POST", body: { name: $("#ob-name").value.trim(), identity: $("#ob-email").value.trim(), password: $("#ob-password").value, age } });
+          const identVal = $("#ob-email").value.trim();
+          const pwVal = $("#ob-password").value;
+          const res = await api(`/api/join/${encodeURIComponent(value)}`, { method: "POST", body: { name: $("#ob-name").value.trim(), identity: identVal, password: pwVal, age } });
           S.user = res.user;
-          toast("Joined workplace! Verify your mobile/email & turn on 2FA in Security Hub.", "good");
+          let fbSent = false;
+          if (
+            window.WORKCHECK_STATIC_DATA &&
+            window.WC_FIREBASE &&
+            WC_FIREBASE.isConfigured() &&
+            !WC_FIREBASE.hasLiveEmailOtpRelay() &&
+            identVal.includes("@") &&
+            !WC_FIREBASE.isPlaceholderEmail(identVal)
+          ) {
+            try {
+              const rFb = await WC_FIREBASE.registerAndVerifyEmail(identVal, pwVal);
+              fbSent = Boolean(rFb && rFb.sent);
+            } catch { /* non-blocking */ }
+          }
+          toast(fbSent ? `Joined workplace! Verification email sent to ${identVal}.` : "Joined workplace! Verify your mobile/email & turn on 2FA in Security Hub.", "good");
           $("#app").innerHTML = "";
           location.hash = `#/${NAV[S.user.role][0][0]}`;
         } catch (err) { formError(form, err.status === 422 ? new Error("Check your name, number and password, then try again.") : err); btn.disabled = false; }

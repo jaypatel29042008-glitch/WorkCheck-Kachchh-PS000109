@@ -538,7 +538,17 @@ async function attachRoadDistances(container, siteId) {
 
 async function boot() {
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
-    navigator.serviceWorker.register("./sw.js").catch(() => { });
+    const hadCtrl = Boolean(navigator.serviceWorker.controller);
+    let swReloading = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (hadCtrl && !swReloading) {
+        swReloading = true;
+        location.reload();
+      }
+    });
+    navigator.serviceWorker.register("./sw.js").then((reg) => {
+      if (reg && typeof reg.update === "function") reg.update().catch(() => { });
+    }).catch(() => { });
   }
   try {
     const opts = await api("/api/auth/options");
@@ -549,6 +559,26 @@ async function boot() {
     }
   } catch {
     S.user = null;
+  }
+  if (window.WC_FIREBASE && WC_FIREBASE.isConfigured()) {
+    try {
+      const fbRes = await WC_FIREBASE.consumeRedirectOrEmailLink();
+      if (fbRes && fbRes.idToken) {
+        if (S.user) {
+          const ver = await api("/api/auth/firebase-verify-email", { method: "POST", body: { firebase_id_token: fbRes.idToken } });
+          if (ver && ver.user) S.user = ver.user;
+          toast("Email verified cleanly via Firebase!", "good");
+        } else {
+          const res = await api("/api/auth/google", { method: "POST", body: { firebase_id_token: fbRes.idToken } });
+          if (res && !res.mfa_required) {
+            S.user = res;
+            toast("Signed in cleanly via verified Firebase email/Google!", "good");
+          }
+        }
+      }
+    } catch (e) {
+      if (typeof toast === "function") toast(e.message || "Could not complete email verification link.", "bad");
+    }
   }
   route();
 }

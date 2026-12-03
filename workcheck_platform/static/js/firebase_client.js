@@ -27,14 +27,16 @@
     const base = window.WORKCHECK_GATEWAY_CONFIG || {};
     let stored = {};
     try {
-      stored = JSON.parse(localStorage.getItem("wc_gateway_config") || "{}") || {};
+      const parsed = JSON.parse(localStorage.getItem("wc_gateway_config") || "{}") || {};
+      stored = parsed.v >= 2 ? parsed : {};
     } catch { /* ignore */ }
     const apps = String(stored.appsScriptUrl ?? base.appsScriptUrl ?? "").trim();
     const ejsSvc = String(stored.emailjsServiceId ?? base.emailjsServiceId ?? "").trim();
     const ejsTpl = String(stored.emailjsTemplateId ?? base.emailjsTemplateId ?? "").trim();
     const ejsPub = String(stored.emailjsPublicKey ?? base.emailjsPublicKey ?? "").trim();
     const apiBase = String(stored.apiBase ?? "").trim();
-    return Boolean(apps || apiBase || (ejsSvc && ejsTpl && ejsPub && !ejsSvc.startsWith("service_your") && !ejsTpl.startsWith("template_your") && !ejsPub.startsWith("your_")));
+    const validEjs = Boolean(ejsSvc && ejsTpl && ejsPub && !/\s|@/.test(ejsSvc) && !/\s|@/.test(ejsTpl) && !/\s|@/.test(ejsPub) && !ejsSvc.startsWith("service_your") && !ejsTpl.startsWith("template_your") && !ejsPub.startsWith("your_"));
+    return Boolean(apps || apiBase || validEjs);
   }
 
   function ensureAuth() {
@@ -149,7 +151,66 @@
     }
     const { auth } = ensureAuth();
     await auth.sendPasswordResetEmail(clean);
-    return { ok: true, email: clean };
+    return { ok: true, mode: "password_reset", email: clean };
+  }
+
+  async function sendPasswordResetOrSignInLink(email) {
+    const clean = String(email || "").trim().toLowerCase();
+    try {
+      return await sendPasswordResetEmail(clean);
+    } catch (err) {
+      const code = err && err.code ? String(err.code) : "";
+      if (code === "auth/user-not-found" || String(err && err.message || "").includes("EMAIL_NOT_FOUND")) {
+        await sendEmailSignInLink(clean);
+        return { ok: true, mode: "email_link", email: clean };
+      }
+      throw err;
+    }
+  }
+
+  async function registerAndVerifyEmail(email, password) {
+    const clean = String(email || "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean) || !password || password.length < 6) {
+      return { ok: false, skipped: true };
+    }
+    const { auth } = ensureAuth();
+    try {
+      const cred = await auth.createUserWithEmailAndPassword(clean, password);
+      if (cred && cred.user && !cred.user.emailVerified) {
+        await cred.user.sendEmailVerification();
+      }
+      return { ok: true, sent: true, email: clean };
+    } catch (err) {
+      const code = err && err.code ? String(err.code) : "";
+      if (code === "auth/email-already-in-use") {
+        try {
+          const cred2 = await auth.signInWithEmailAndPassword(clean, password);
+          if (cred2 && cred2.user && !cred2.user.emailVerified) {
+            await cred2.user.sendEmailVerification();
+            return { ok: true, sent: true, email: clean };
+          }
+          return { ok: true, sent: false, email: clean };
+        } catch {
+          return { ok: false, skipped: true };
+        }
+      }
+      throw err;
+    }
+  }
+
+  async function sendSecurityVerificationEmail(email) {
+    const clean = String(email || "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean)) {
+      throw new Error("Enter a valid email address.");
+    }
+    const { auth } = ensureAuth();
+    if (auth.currentUser && auth.currentUser.email && auth.currentUser.email.toLowerCase() === clean && !auth.currentUser.emailVerified) {
+      await auth.currentUser.sendEmailVerification();
+      return { ok: true, mode: "verify_email", email: clean };
+    }
+    try { localStorage.setItem("wc_fb_verify_mode", "verify_email"); } catch { /* ignore */ }
+    await sendEmailSignInLink(clean);
+    return { ok: true, mode: "verify_link", email: clean };
   }
 
   window.WC_FIREBASE = {
@@ -161,5 +222,8 @@
     consumeRedirectOrEmailLink,
     sendEmailSignInLink,
     sendPasswordResetEmail,
+    sendPasswordResetOrSignInLink,
+    registerAndVerifyEmail,
+    sendSecurityVerificationEmail,
   };
 })();
