@@ -426,6 +426,7 @@ function renderShell() {
 async function signOut() {
   await api("/api/auth/logout", { method: "POST" }).catch(() => { });
   runCleanup();
+  if (typeof clearSandboxInbox === "function") clearSandboxInbox();
   S.user = null; S.page = null; S.workers = null; S.current = null; S.wf = { level: "", search: "" };
   location.hash = "";
   renderLogin();

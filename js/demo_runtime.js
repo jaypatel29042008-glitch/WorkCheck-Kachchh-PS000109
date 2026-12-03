@@ -1105,13 +1105,25 @@
       };
     }
 
-    // Never expose OTP codes on screen when no live Email/SMS gateway is configured.
-    throw new ApiError(
-      503,
-      channel === "sms"
-        ? "Live SMS gateway is not connected yet. Connect your free SMS webhook or Google Apps Script SMS relay to receive mobile OTPs."
-        : "Live Email OTP gateway is not connected yet. Connect free Gmail (Google Apps Script) or EmailJS to receive OTP codes in your inbox."
-    );
+    // Built-in browser Sandbox Inbox delivery when no external SMTP/SMS gateway is configured.
+    const code = genSixDigit();
+    const codeHash = await sha256Hex(`${id}:${code}`);
+    store.auth_challenges = store.auth_challenges || {};
+    store.auth_challenges[id] = {
+      id, kind, target, email_key: emailKey, channel, code_hash: codeHash,
+      attempts: 0, max_attempts: 5, expires_at: nowMs + ttlSec * 1000, used: false,
+    };
+    store.otp_cooldowns[cdKey] = nowMs;
+    saveStore(store);
+    return {
+      challenge_id: id,
+      channel,
+      delivery_channel: "sandbox_inbox",
+      masked_target: maskTarget(target),
+      expires_in_seconds: ttlSec,
+      resend_after_seconds: 30,
+      sandbox_code: code,
+    };
   }
   async function verifyDemoChallenge(store, ApiError, cid, kind, code) {
     const ch = store.auth_challenges && store.auth_challenges[cid];
@@ -1270,27 +1282,62 @@
       const reqChannel = body.channel === "sms" ? "sms" : body.channel === "email" ? "email" : null;
       const ident = reqChannel === "sms" ? normalisePhone(body.identity) : normaliseIdentity(body.identity);
       if (reqChannel === "sms" && !ident) throw new ApiError(400, "Enter a valid 10-digit Indian mobile number.");
-      if (reqChannel === "email" && !String(ident).includes("@")) throw new ApiError(400, "Enter a valid email address.");
+      if (reqChannel === "email" && (!String(ident).includes("@") || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(ident))) {
+        throw new ApiError(400, "Enter a valid email address.");
+      }
       const found = findAcct(store, ident);
-      if (!found) throw new ApiError(404, "No account found for that email or phone number. Set up your workplace or join with a code first.");
-      const [key, acct] = found;
       const useSms = reqChannel === "sms" || (reqChannel === null && /^\d+$/.test(ident));
-      let ch, tgt;
-      if (useSms) {
-        tgt = acct.user.phone || (/^\d{10}$/.test(ident) ? ident : "");
-        if (!tgt) throw new ApiError(400, "No mobile number is linked to this account yet. Use Email OTP or add a mobile number in Security Hub.");
-        ch = "sms";
+      let key, ch, tgt;
+      if (found) {
+        key = found[0];
+        const acct = found[1];
+        if (useSms) {
+          tgt = acct.user.phone || (/^\d{10}$/.test(ident) ? ident : "");
+          if (!tgt) throw new ApiError(400, "No mobile number is linked to this account yet. Use Email OTP or add a mobile number in Security Hub.");
+          ch = "sms";
+        } else {
+          if (!acct.email || !acct.email.includes("@")) throw new ApiError(400, "This account uses a mobile number without an email. Select Phone Number OTP.");
+          tgt = acct.email;
+          ch = "email";
+        }
       } else {
-        if (!acct.email || !acct.email.includes("@")) throw new ApiError(400, "This account uses a mobile number without an email. Select Phone Number OTP.");
-        tgt = acct.email;
-        ch = "email";
+        // Auto-provision sandbox Worker session upon OTP verification so visitors can sign in effortlessly with any valid email or phone.
+        key = useSms ? `${ident}@mobile.workcheck.demo` : ident;
+        tgt = ident;
+        ch = useSms ? "sms" : "email";
       }
       return await issueDemoChallenge(store, ApiError, "otp_login", tgt, key, ch, 600, "OTP Sign-in");
     }
     if (p === "/api/auth/otp/login-verify" && method === "POST") {
       const ch = await verifyDemoChallenge(store, ApiError, body.challenge_id, "otp_login", body.code);
-      const acct = store.users[ch.email_key];
-      if (!acct) throw new ApiError(404, "Account not found.");
+      let acct = store.users[ch.email_key];
+      if (!acct) {
+        const displayName = ch.target.includes("@")
+          ? ch.target.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).slice(0, 32)
+          : `Worker ${ch.target.slice(-4)}`;
+        const org = store.orgs.find((o) => o.id === 1) || { id: 1, name: "Kachchh Sample Operations", kind: "Salt pan", demo: true };
+        acct = {
+          email: ch.email_key,
+          password: `Demo-${genSixDigit()}-OTP`,
+          user: {
+            email: ch.email_key,
+            phone: /^\d+$/.test(ch.target) ? ch.target : null,
+            role: "worker",
+            name: displayName || "WorkCheck User",
+            worker_id: "SIM-B",
+            org_id: 1,
+            site_id: 1,
+            org,
+            email_verified: String(ch.target).includes("@"),
+            phone_verified: /^\d+$/.test(ch.target),
+            mfa_enabled: false,
+            mfa_method: "totp",
+            google_linked: false,
+            auth_providers: ["otp"],
+          },
+        };
+        store.users[ch.email_key] = acct;
+      }
       if (String(ch.target).includes("@")) acct.user.email_verified = true;
       else if (/^\d+$/.test(ch.target)) { acct.user.phone_verified = true; acct.user.phone = acct.user.phone || ch.target; }
       const prov = Array.isArray(acct.user.auth_providers) ? acct.user.auth_providers : ["password"];

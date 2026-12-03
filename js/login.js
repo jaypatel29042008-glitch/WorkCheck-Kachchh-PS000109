@@ -53,6 +53,7 @@ function renderLogin() {
 
   const finishSignIn = (user) => {
     stopTimer();
+    if (typeof clearSandboxInbox === "function") clearSandboxInbox();
     S.user = user;
     $("#app").innerHTML = "";
     if (location.hash.length > 2 && !location.hash.startsWith("#/login")) route();
@@ -91,6 +92,7 @@ function renderLogin() {
         if (res && res.mfa_required) {
           mfaChallenge = { ...res, _issuedAt: Date.now() };
           drawCard();
+          if (typeof pushSandboxOtpNotice === "function") pushSandboxOtpNotice(mfaChallenge);
         } else {
           finishSignIn(res);
         }
@@ -130,15 +132,24 @@ function renderLogin() {
 
   const card = $("#login-card-inner");
 
-  const showLoginErr = (ex) => {
+  const showLoginErr = (ex, typedIdent = "") => {
     const err = $("#login-error", card);
     if (!err) return;
     const msg = ex && ex.message ? ex.message : String(ex);
-    const needsGw = ex && ex.status === 503 && typeof openGatewayModal === "function";
-    err.innerHTML = `${esc(msg)}${needsGw ? ` <div style="margin-top:8px"><button type="button" class="btn btn-ghost btn-sm" id="login-open-gw">${ic("settings", 14, 2)} Connect Email / SMS OTP Gateway</button></div>` : ""}`;
+    const offerOtpSwitch = mode === "forgot" && ex && ex.status === 404;
+    err.innerHTML = `${esc(msg)}${offerOtpSwitch ? ` <div style="margin-top:8px"><button type="button" class="btn btn-ghost btn-sm" id="fp-switch-otp">${ic("send", 14, 2)} Sign in immediately with ${forgotChannel === "sms" ? "Phone" : "Email"} OTP instead</button></div>` : ""}`;
     err.hidden = false;
-    const gwBtn = $("#login-open-gw", err);
-    if (gwBtn) gwBtn.addEventListener("click", () => openGatewayModal(() => api("/api/auth/options").then((o) => { if (o) authOpts = o; }).catch(() => {})));
+    const swBtn = $("#fp-switch-otp", err);
+    if (swBtn) {
+      swBtn.addEventListener("click", () => {
+        otpChannel = forgotChannel;
+        otpChallenge = null;
+        mode = "otp";
+        drawCard();
+        const inp = $("#otp-identity", card);
+        if (inp && typedIdent) { inp.value = typedIdent; inp.focus(); }
+      });
+    }
   };
 
   const fmtMMSS = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
@@ -218,6 +229,7 @@ function renderLogin() {
             const nextCh = await api("/api/auth/mfa/resend", { method: "POST", body: { challenge_id: mfaChallenge.challenge_id } });
             mfaChallenge = { ...nextCh, mfa_required: true, method: mfaChallenge.method, _issuedAt: Date.now() };
             drawCard();
+            if (typeof pushSandboxOtpNotice === "function") pushSandboxOtpNotice(mfaChallenge);
             toast("Fresh 2-step OTP sent!", "good");
           } catch (e) { showLoginErr(e); }
         });
@@ -326,7 +338,7 @@ function renderLogin() {
         <div class="divider"><span>Try a test account (Password, OTP or Google)</span></div>
         <div class="test-accounts">${TEST_ACCOUNTS.map(([e, p, n, d, i], k) => `<button type="button" class="test-acc" data-k="${k}"><span class="round sm bg-indigo">${ic(i, 16, 2)}</span><span><b>${n}</b><small>${d}</small></span></button>`).join("")}</div>
       </div>
-      <p class="fine">All workers here are fictional.${window.WORKCHECK_STATIC_DATA ? " Browser sandbox mode." : ""} <button type="button" class="link-inline" id="login-privacy">Privacy &amp; DPDP Notice</button>${typeof openGatewayModal === "function" ? ` &middot; <button type="button" class="link-inline" id="login-setup-otp">Connect Email / SMS OTP</button>` : ""}</p>`;
+      <p class="fine">All workers here are fictional. Test accounts work only when demo mode is enabled.${window.WORKCHECK_STATIC_DATA ? " Running in browser demo mode." : ""} <button type="button" class="link-inline" id="login-privacy">Privacy &amp; DPDP Notice</button></p>`;
 
     $$("[data-auth-mode]", card).forEach((b) => b.addEventListener("click", () => {
       mode = b.dataset.authMode;
@@ -334,10 +346,6 @@ function renderLogin() {
     }));
     const privBtn = $("#login-privacy", card);
     if (privBtn && window.openLegalModal) privBtn.addEventListener("click", () => openLegalModal("privacy"));
-    const setupOtpBtn = $("#login-setup-otp", card);
-    if (setupOtpBtn && typeof openGatewayModal === "function") {
-      setupOtpBtn.addEventListener("click", () => openGatewayModal(() => api("/api/auth/options").then((o) => { if (o) authOpts = o; }).catch(() => {})));
-    }
     const googleBtn = $("#google-signin", card);
     if (googleBtn) googleBtn.addEventListener("click", openGoogleChooser);
 
@@ -351,8 +359,11 @@ function renderLogin() {
       err.hidden = true; btn.disabled = true;
       try {
         const res = await api("/api/auth/login", { method: "POST", body: { email, password } });
-        if (res && res.mfa_required) { mfaChallenge = { ...res, _issuedAt: Date.now() }; drawCard(); }
-        else finishSignIn(res);
+        if (res && res.mfa_required) {
+          mfaChallenge = { ...res, _issuedAt: Date.now() };
+          drawCard();
+          if (typeof pushSandboxOtpNotice === "function") pushSandboxOtpNotice(mfaChallenge);
+        } else finishSignIn(res);
       } catch (ex) { showLoginErr(ex); btn.disabled = false; }
     }));
 
@@ -371,8 +382,11 @@ function renderLogin() {
         err.hidden = true; btn.disabled = true;
         try {
           const res = await api("/api/auth/login", { method: "POST", body: { email: $("#email", card).value, password: $("#password", card).value } });
-          if (res && res.mfa_required) { mfaChallenge = { ...res, _issuedAt: Date.now() }; drawCard(); }
-          else finishSignIn(res);
+          if (res && res.mfa_required) {
+            mfaChallenge = { ...res, _issuedAt: Date.now() };
+            drawCard();
+            if (typeof pushSandboxOtpNotice === "function") pushSandboxOtpNotice(mfaChallenge);
+          } else finishSignIn(res);
         } catch (ex) { showLoginErr(ex); btn.disabled = false; }
       });
     } else if (mode === "otp") {
@@ -390,6 +404,7 @@ function renderLogin() {
             res._issuedAt = Date.now();
             otpChallenge = res;
             drawCard();
+            if (typeof pushSandboxOtpNotice === "function") pushSandboxOtpNotice(res);
             toast(`Fresh OTP sent via ${otpChannel.toUpperCase()}!`, "good");
           } catch (ex) { showLoginErr(ex); }
         });
@@ -406,6 +421,7 @@ function renderLogin() {
             res._issuedAt = Date.now();
             otpChallenge = res;
             drawCard();
+            if (typeof pushSandboxOtpNotice === "function") pushSandboxOtpNotice(res);
             toast(`OTP sent to ${res.masked_target}!`, "good");
           } catch (ex) { showLoginErr(ex); btn.disabled = false; }
         } else {
@@ -413,8 +429,11 @@ function renderLogin() {
           try {
             const res = await api("/api/auth/otp/login-verify", { method: "POST", body: { challenge_id: otpChallenge.challenge_id, code: $("#otp-code", card).value.trim() } });
             otpChallenge = null;
-            if (res && res.mfa_required) { mfaChallenge = { ...res, _issuedAt: Date.now() }; drawCard(); }
-            else finishSignIn(res);
+            if (res && res.mfa_required) {
+              mfaChallenge = { ...res, _issuedAt: Date.now() };
+              drawCard();
+              if (typeof pushSandboxOtpNotice === "function") pushSandboxOtpNotice(mfaChallenge);
+            } else finishSignIn(res);
           } catch (ex) { showLoginErr(ex); btn.disabled = false; }
         }
       });
@@ -433,6 +452,7 @@ function renderLogin() {
             res._issuedAt = Date.now();
             forgotChallenge = res;
             drawCard();
+            if (typeof pushSandboxOtpNotice === "function") pushSandboxOtpNotice(res);
             toast(`Fresh reset OTP sent via ${forgotChannel.toUpperCase()}!`, "good");
           } catch (ex) { showLoginErr(ex); }
         });
@@ -449,8 +469,9 @@ function renderLogin() {
             res._issuedAt = Date.now();
             forgotChallenge = res;
             drawCard();
+            if (typeof pushSandboxOtpNotice === "function") pushSandboxOtpNotice(res);
             toast(`Reset OTP sent to ${res.masked_target}!`, "good");
-          } catch (ex) { showLoginErr(ex); btn.disabled = false; }
+          } catch (ex) { showLoginErr(ex, ident); btn.disabled = false; }
         } else {
           const btn = $("#fp-submit", card); btn.disabled = true;
           try {

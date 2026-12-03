@@ -54,12 +54,69 @@ function otpStatusBanner(res, label = "Verification code sent") {
     <span class="round sm bg-green t-green">${ic(isSms ? "phone" : "mail", 16, 2)}</span>
     <div>
       <b>${esc(label)} via ${isSms ? "SMS" : "Email"}</b>
-      <small>Sent to <b>${esc(tgt)}</b>. Check your ${isSms ? "SMS messages" : "inbox or spam folder"}. Never share your code.</small>
+      <small>Sent to <b>${esc(tgt)}</b>. ${res.delivery_channel === "sandbox_inbox" || res.delivery_channel === "demo_preview" ? "Check the top-right notification or Sandbox Inbox." : `Check your ${isSms ? "SMS messages" : "inbox or spam folder"}.`} Never share your code.</small>
     </div>
   </div>`;
 }
 
-function wireCodeFill() { /* No-op: raw OTP codes are never rendered on screen for security */ }
+const _sbxInbox = [];
+function _renderSandboxTray() {
+  let root = $("#sbx-tray-root");
+  if (!root) {
+    root = document.createElement("div");
+    root.id = "sbx-tray-root";
+    document.body.appendChild(root);
+  }
+  const active = _sbxInbox.filter((m) => !m.dismissed);
+  const count = _sbxInbox.length;
+  root.innerHTML = `
+    <div class="sbx-notif-stack" aria-live="polite">
+      ${active.map((m) => `
+        <div class="sbx-notif" data-sbx-id="${m.id}">
+          <div class="sbx-notif-head">
+            <span>${ic(m.channel === "sms" ? "phone" : "mail", 14, 2)} <b>${m.channel === "sms" ? "Messages · Sandbox SMS" : "Inbox · Sandbox Email"}</b></span>
+            <button type="button" class="icon-btn" data-sbx-close="${m.id}" aria-label="Dismiss notification">${ic("x", 14)}</button>
+          </div>
+          <p class="sbx-notif-msg">WorkCheck Kachchh OTP for <b>${esc(m.target)}</b>:</p>
+          <div class="sbx-notif-code-row">
+            <code class="sbx-notif-code">${esc(m.code)}</code>
+            <button type="button" class="btn btn-ink btn-sm" data-sbx-copy="${esc(m.code)}">${ic("copy", 13, 2)} Copy OTP</button>
+          </div>
+          <small>Valid 10 min &bull; Built-in demo delivery</small>
+        </div>`).join("")}
+    </div>
+    ${count && !active.length ? `<button type="button" class="btn btn-ghost btn-sm sbx-inbox-fab" id="sbx-reopen">${ic("bell-ringing", 14, 2)} Sandbox OTP Inbox (${count})</button>` : ""}`;
+
+  $$("[data-sbx-close]", root).forEach((b) => b.addEventListener("click", () => {
+    const item = _sbxInbox.find((x) => x.id === Number(b.dataset.sbxClose));
+    if (item) item.dismissed = true;
+    _renderSandboxTray();
+  }));
+  $$("[data-sbx-copy]", root).forEach((b) => b.addEventListener("click", () => copyText(b.dataset.sbxCopy)));
+  const reopen = $("#sbx-reopen", root);
+  if (reopen) reopen.addEventListener("click", () => { _sbxInbox.forEach((x) => { x.dismissed = false; }); _renderSandboxTray(); });
+}
+
+function pushSandboxOtpNotice(res) {
+  const code = res && (res.sandbox_code || res.preview_code);
+  if (!code) return;
+  _sbxInbox.forEach((x) => { x.dismissed = true; });
+  _sbxInbox.unshift({
+    id: Date.now() + Math.random(),
+    channel: res.channel === "sms" ? "sms" : "email",
+    target: res.masked_target || "",
+    code: String(code),
+    dismissed: false,
+  });
+  if (_sbxInbox.length > 5) _sbxInbox.length = 5;
+  _renderSandboxTray();
+}
+
+function clearSandboxInbox() {
+  _sbxInbox.length = 0;
+  const root = $("#sbx-tray-root");
+  if (root) root.innerHTML = "";
+}
 
 function openGatewayModal(onSaved) {
   let stored = {};
@@ -444,7 +501,8 @@ async function openSecurityModal(initialTab = "methods") {
         try {
           emailChallenge = await api("/api/auth/email/send-verification", { method: "POST", body: { email: $("#sec-email-inp", host.el).value.trim() } });
           draw();
-          toast("Verification code sent to your email.");
+          pushSandboxOtpNotice(emailChallenge);
+          toast("Verification code sent!");
         } catch (e) { showErr(e); }
       });
     }
@@ -467,7 +525,8 @@ async function openSecurityModal(initialTab = "methods") {
         try {
           phoneChallenge = await api("/api/auth/phone/send-otp", { method: "POST", body: { phone: $("#sec-phone-inp", host.el).value.trim() } });
           draw();
-          toast("SMS OTP sent to your mobile.");
+          pushSandboxOtpNotice(phoneChallenge);
+          toast("SMS OTP sent!");
         } catch (e) { showErr(e); }
       });
     }
@@ -543,6 +602,7 @@ async function openSecurityModal(initialTab = "methods") {
         mfaSetupChallenge = await api(`/api/auth/mfa/setup/send-code?method=${method}`, { method: "POST" });
         mfaSetupChallenge._method = method;
         draw();
+        pushSandboxOtpNotice(mfaSetupChallenge);
       } catch (e) { showErr(e); }
     };
     const mfaEmailBtn = $("#sec-start-mfa-email", host.el);
