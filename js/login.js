@@ -422,7 +422,7 @@ function renderLogin() {
             otpChallenge = res;
             drawCard();
             if (typeof pushSandboxOtpNotice === "function") pushSandboxOtpNotice(res);
-            toast(`OTP sent to ${res.masked_target}!`, "good");
+            toast(res.fallback_note || `OTP sent to ${res.masked_target}!`, res.fallback_note ? "" : "good");
           } catch (ex) { showLoginErr(ex); btn.disabled = false; }
         } else {
           const btn = $("#otp-verify", card); btn.disabled = true;
@@ -470,7 +470,7 @@ function renderLogin() {
             forgotChallenge = res;
             drawCard();
             if (typeof pushSandboxOtpNotice === "function") pushSandboxOtpNotice(res);
-            toast(`Reset OTP sent to ${res.masked_target}!`, "good");
+            toast(res.fallback_note || `Reset OTP sent to ${res.masked_target}!`, res.fallback_note ? "" : "good");
           } catch (ex) { showLoginErr(ex, ident); btn.disabled = false; }
         } else {
           const btn = $("#fp-submit", card); btn.disabled = true;

@@ -54,7 +54,7 @@ function otpStatusBanner(res, label = "Verification code sent") {
     <span class="round sm bg-green t-green">${ic(isSms ? "phone" : "mail", 16, 2)}</span>
     <div>
       <b>${esc(label)} via ${isSms ? "SMS" : "Email"}</b>
-      <small>Sent to <b>${esc(tgt)}</b>. ${res.delivery_channel === "sandbox_inbox" || res.delivery_channel === "demo_preview" ? "Check the top-right notification or Sandbox Inbox." : `Check your ${isSms ? "SMS messages" : "inbox or spam folder"}.`} Never share your code.</small>
+      <small>Sent to <b>${esc(tgt)}</b>. ${res.delivery_channel === "sandbox_inbox" || res.delivery_channel === "demo_preview" ? "Check the Sandbox OTP notification popup at bottom-right." : `Check your ${isSms ? "SMS messages" : "inbox or spam folder"}.`} Never share your code.</small>
     </div>
   </div>`;
 }
@@ -220,6 +220,14 @@ function openGatewayModal(onSaved) {
         err.hidden = false;
         return;
       }
+      const badEjs = [cur.emailjsServiceId, cur.emailjsTemplateId, cur.emailjsPublicKey].some((x) => x && /\s|@/.test(x));
+      if (badEjs) {
+        const err = $("#gw-err", m.el);
+        err.textContent = "EmailJS Service ID, Template ID, and Public Key cannot contain @ or spaces.";
+        err.hidden = false;
+        return;
+      }
+      cur.v = 2;
       localStorage.setItem("wc_gateway_config", JSON.stringify(cur));
       toast("Live Email / SMS OTP gateway saved cleanly!", "good");
       m.close();

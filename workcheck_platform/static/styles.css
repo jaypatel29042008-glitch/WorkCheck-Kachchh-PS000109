@@ -4677,6 +4677,14 @@ a.need:hover span { text-decoration: underline; text-decoration-color: var(--lin
 }
 .otp-meta-row .fine { margin: 0 }
 button.link-inline:disabled { opacity: .55; cursor: not-allowed; text-decoration: none }
+.input input { min-width: 0 }
+.input input:-webkit-autofill,
+.input input:-webkit-autofill:hover,
+.input input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #fff inset !important;
+  -webkit-text-fill-color: var(--ink) !important;
+  transition: background-color 5000s ease-in-out 0s;
+}
 
 .sbx-notif-stack {
   position: fixed;

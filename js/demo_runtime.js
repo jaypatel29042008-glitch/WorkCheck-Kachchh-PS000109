@@ -259,20 +259,37 @@
   }
   function getGatewayConfig() {
     let stored = {};
+    let fromStorage = false;
     try {
       const raw = localStorage.getItem("wc_gateway_config");
-      if (raw) stored = JSON.parse(raw) || {};
+      if (raw) {
+        const parsed = JSON.parse(raw) || {};
+        if (!parsed.v || parsed.v < 2) {
+          localStorage.removeItem("wc_gateway_config");
+        } else {
+          stored = parsed;
+          fromStorage = true;
+        }
+      }
     } catch { /* ignore */ }
     const base = window.WORKCHECK_GATEWAY_CONFIG || {};
+    const validEjs = (s, t, p) => Boolean(s && t && p && !/\s|@/.test(s) && !/\s|@/.test(t) && !/\s|@/.test(p));
+    const ejsSvc = String(stored.emailjsServiceId ?? base.emailjsServiceId ?? "").trim();
+    const ejsTpl = String(stored.emailjsTemplateId ?? base.emailjsTemplateId ?? "").trim();
+    const ejsPub = String(stored.emailjsPublicKey ?? base.emailjsPublicKey ?? "").trim();
     return {
       appsScriptUrl: String(stored.appsScriptUrl ?? base.appsScriptUrl ?? "").trim(),
       appsScriptSmsEnabled: Boolean(stored.appsScriptSmsEnabled ?? base.appsScriptSmsEnabled),
-      emailjsServiceId: String(stored.emailjsServiceId ?? base.emailjsServiceId ?? "").trim(),
-      emailjsTemplateId: String(stored.emailjsTemplateId ?? base.emailjsTemplateId ?? "").trim(),
-      emailjsPublicKey: String(stored.emailjsPublicKey ?? base.emailjsPublicKey ?? "").trim(),
+      emailjsServiceId: validEjs(ejsSvc, ejsTpl, ejsPub) ? ejsSvc : "",
+      emailjsTemplateId: validEjs(ejsSvc, ejsTpl, ejsPub) ? ejsTpl : "",
+      emailjsPublicKey: validEjs(ejsSvc, ejsTpl, ejsPub) ? ejsPub : "",
       smsWebhookUrl: String(stored.smsWebhookUrl ?? base.smsWebhookUrl ?? "").trim(),
       apiBase: String(stored.apiBase ?? "").trim(),
+      _fromLocalStorage: fromStorage,
     };
+  }
+  function clearLocalGatewayConfig() {
+    try { localStorage.removeItem("wc_gateway_config"); } catch { /* ignore */ }
   }
   function genBackupCodes(n = 8) {
     const list = [];
@@ -983,50 +1000,50 @@
 
     const id = `otp_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 
+    let fallbackNote = "";
+
     // Channel 1: Google Apps Script Serverless OTP Backend (generates & emails/verifies on Google servers)
     if (cfg.appsScriptUrl && (channel === "email" || cfg.appsScriptSmsEnabled)) {
-      let resp;
       try {
-        resp = await fetch(cfg.appsScriptUrl, {
+        const resp = await fetch(cfg.appsScriptUrl, {
           method: "POST",
           headers: { "Content-Type": "text/plain;charset=utf-8" },
           body: JSON.stringify({ action: "send_otp", channel, target, purpose }),
           redirect: "follow",
         });
-      } catch {
-        throw new ApiError(502, "Could not reach Google Apps Script OTP endpoint. Check URL and 'Anyone' access permission.");
+        const j = JSON.parse(await resp.text());
+        if (!j.ok) {
+          if (j.status === 429) throw new ApiError(429, j.error || "Too many OTP requests.");
+          throw new Error(j.error || "Apps Script could not deliver OTP.");
+        }
+        store.auth_challenges = store.auth_challenges || {};
+        store.auth_challenges[id] = {
+          id, kind, target, email_key: emailKey, channel,
+          remote_provider: "apps_script", remote_challenge_id: j.challenge_id,
+          attempts: 0, max_attempts: 5, expires_at: nowMs + ttlSec * 1000, used: false,
+        };
+        store.otp_cooldowns[cdKey] = nowMs;
+        saveStore(store);
+        return {
+          challenge_id: id,
+          channel,
+          delivery_channel: channel,
+          masked_target: j.masked_target || maskTarget(target),
+          expires_in_seconds: j.expires_in_seconds || ttlSec,
+          resend_after_seconds: 30,
+        };
+      } catch (err) {
+        if (err && err.status === 429) throw err;
+        clearLocalGatewayConfig();
+        fallbackNote = `Custom Apps Script unavailable (${err && err.message ? err.message : "error"}); switched to built-in Sandbox OTP.`;
       }
-      const txt = await resp.text();
-      let j;
-      try { j = JSON.parse(txt); } catch {
-        throw new ApiError(502, "Google Apps Script returned invalid JSON (ensure deployed as Web App with access: Anyone).");
-      }
-      if (!j.ok) throw new ApiError(j.status || 400, j.error || "Apps Script could not deliver OTP.");
-
-      store.auth_challenges = store.auth_challenges || {};
-      store.auth_challenges[id] = {
-        id, kind, target, email_key: emailKey, channel,
-        remote_provider: "apps_script", remote_challenge_id: j.challenge_id,
-        attempts: 0, max_attempts: 5, expires_at: nowMs + ttlSec * 1000, used: false,
-      };
-      store.otp_cooldowns[cdKey] = nowMs;
-      saveStore(store);
-      return {
-        challenge_id: id,
-        channel,
-        delivery_channel: channel,
-        masked_target: j.masked_target || maskTarget(target),
-        expires_in_seconds: j.expires_in_seconds || ttlSec,
-        resend_after_seconds: 30,
-      };
     }
 
     // Channel 2: Direct EmailJS Delivery (client-side static SPA)
     if (channel === "email" && cfg.emailjsServiceId && cfg.emailjsTemplateId && cfg.emailjsPublicKey) {
       const code = genSixDigit();
-      let res;
       try {
-        res = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
+        const res = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -1045,34 +1062,37 @@
             },
           }),
         });
-      } catch {
-        throw new ApiError(502, "Network error reaching EmailJS delivery API.");
+        if (!res.ok) {
+          const detail = (await res.text().catch(() => "")).trim().slice(0, 120);
+          throw new Error(`HTTP ${res.status}${detail ? `: ${detail}` : ""}`);
+        }
+        const codeHash = await sha256Hex(`${id}:${code}`);
+        store.auth_challenges = store.auth_challenges || {};
+        store.auth_challenges[id] = {
+          id, kind, target, email_key: emailKey, channel, code_hash: codeHash,
+          attempts: 0, max_attempts: 5, expires_at: nowMs + ttlSec * 1000, used: false,
+        };
+        store.otp_cooldowns[cdKey] = nowMs;
+        saveStore(store);
+        return {
+          challenge_id: id,
+          channel,
+          delivery_channel: "email",
+          masked_target: maskTarget(target),
+          expires_in_seconds: ttlSec,
+          resend_after_seconds: 30,
+        };
+      } catch (err) {
+        clearLocalGatewayConfig();
+        fallbackNote = `Saved EmailJS failed (${err && err.message ? err.message : "400"}); switched cleanly to Sandbox OTP.`;
       }
-      if (!res.ok) throw new ApiError(502, `EmailJS error (${res.status}). Verify Service ID, Template ID & Public Key.`);
-      const codeHash = await sha256Hex(`${id}:${code}`);
-      store.auth_challenges = store.auth_challenges || {};
-      store.auth_challenges[id] = {
-        id, kind, target, email_key: emailKey, channel, code_hash: codeHash,
-        attempts: 0, max_attempts: 5, expires_at: nowMs + ttlSec * 1000, used: false,
-      };
-      store.otp_cooldowns[cdKey] = nowMs;
-      saveStore(store);
-      return {
-        challenge_id: id,
-        channel,
-        delivery_channel: "email",
-        masked_target: maskTarget(target),
-        expires_in_seconds: ttlSec,
-        resend_after_seconds: 30,
-      };
     }
 
     // Channel 3: Direct HTTPS SMS Webhook Relay (e.g., Cloudflare Worker wrapping Fast2SMS / MSG91 / Twilio)
     if (channel === "sms" && cfg.smsWebhookUrl) {
       const code = genSixDigit();
-      let res;
       try {
-        res = await fetch(cfg.smsWebhookUrl, {
+        const res = await fetch(cfg.smsWebhookUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -1083,29 +1103,30 @@
             message: `WorkCheck Kachchh OTP: ${code} (valid 10 min). Never share this code.`,
           }),
         });
-      } catch {
-        throw new ApiError(502, "Could not reach configured SMS webhook URL.");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const codeHash = await sha256Hex(`${id}:${code}`);
+        store.auth_challenges = store.auth_challenges || {};
+        store.auth_challenges[id] = {
+          id, kind, target, email_key: emailKey, channel, code_hash: codeHash,
+          attempts: 0, max_attempts: 5, expires_at: nowMs + ttlSec * 1000, used: false,
+        };
+        store.otp_cooldowns[cdKey] = nowMs;
+        saveStore(store);
+        return {
+          challenge_id: id,
+          channel,
+          delivery_channel: "sms",
+          masked_target: maskTarget(target),
+          expires_in_seconds: ttlSec,
+          resend_after_seconds: 30,
+        };
+      } catch (err) {
+        clearLocalGatewayConfig();
+        fallbackNote = `Custom SMS webhook unavailable (${err && err.message ? err.message : "error"}); switched to Sandbox OTP.`;
       }
-      if (!res.ok) throw new ApiError(502, `SMS gateway returned HTTP ${res.status}.`);
-      const codeHash = await sha256Hex(`${id}:${code}`);
-      store.auth_challenges = store.auth_challenges || {};
-      store.auth_challenges[id] = {
-        id, kind, target, email_key: emailKey, channel, code_hash: codeHash,
-        attempts: 0, max_attempts: 5, expires_at: nowMs + ttlSec * 1000, used: false,
-      };
-      store.otp_cooldowns[cdKey] = nowMs;
-      saveStore(store);
-      return {
-        challenge_id: id,
-        channel,
-        delivery_channel: "sms",
-        masked_target: maskTarget(target),
-        expires_in_seconds: ttlSec,
-        resend_after_seconds: 30,
-      };
     }
 
-    // Built-in browser Sandbox Inbox delivery when no external SMTP/SMS gateway is configured.
+    // Built-in browser Sandbox Inbox delivery when no working external SMTP/SMS gateway is configured.
     const code = genSixDigit();
     const codeHash = await sha256Hex(`${id}:${code}`);
     store.auth_challenges = store.auth_challenges || {};
@@ -1123,6 +1144,7 @@
       expires_in_seconds: ttlSec,
       resend_after_seconds: 30,
       sandbox_code: code,
+      ...(fallbackNote ? { fallback_note: fallbackNote } : {}),
     };
   }
   async function verifyDemoChallenge(store, ApiError, cid, kind, code) {
