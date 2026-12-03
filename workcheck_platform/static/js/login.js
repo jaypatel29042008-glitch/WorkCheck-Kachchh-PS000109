@@ -39,11 +39,20 @@ function renderLogin() {
   S.page = null;
   let authOpts = { demo: true, providers: {} };
   let mode = "password"; // "password" | "otp" | "forgot"
+  let otpChannel = "email"; // "email" | "sms"
+  let forgotChannel = "email"; // "email" | "sms"
   let otpChallenge = null;
   let forgotChallenge = null;
   let mfaChallenge = null;
+  let countdownHandle = null;
+
+  const stopTimer = () => {
+    if (countdownHandle) { clearInterval(countdownHandle); countdownHandle = null; }
+  };
+  onCleanup(stopTimer);
 
   const finishSignIn = (user) => {
+    stopTimer();
     S.user = user;
     $("#app").innerHTML = "";
     if (location.hash.length > 2 && !location.hash.startsWith("#/login")) route();
@@ -80,7 +89,7 @@ function renderLogin() {
         const res = await api("/api/auth/google", { method: "POST", body: payload });
         modal.close();
         if (res && res.mfa_required) {
-          mfaChallenge = res;
+          mfaChallenge = { ...res, _issuedAt: Date.now() };
           drawCard();
         } else {
           finishSignIn(res);
@@ -121,7 +130,55 @@ function renderLogin() {
 
   const card = $("#login-card-inner");
 
+  const showLoginErr = (ex) => {
+    const err = $("#login-error", card);
+    if (!err) return;
+    const msg = ex && ex.message ? ex.message : String(ex);
+    const needsGw = ex && ex.status === 503 && typeof openGatewayModal === "function";
+    err.innerHTML = `${esc(msg)}${needsGw ? ` <div style="margin-top:8px"><button type="button" class="btn btn-ghost btn-sm" id="login-open-gw">${ic("settings", 14, 2)} Connect Email / SMS OTP Gateway</button></div>` : ""}`;
+    err.hidden = false;
+    const gwBtn = $("#login-open-gw", err);
+    if (gwBtn) gwBtn.addEventListener("click", () => openGatewayModal(() => api("/api/auth/options").then((o) => { if (o) authOpts = o; }).catch(() => {})));
+  };
+
+  const fmtMMSS = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+
+  const bindOtpCountdown = (challenge, expirySel, resendSel) => {
+    stopTimer();
+    if (!challenge) return;
+    const issued = challenge._issuedAt || Date.now();
+    const ttlMs = (challenge.expires_in_seconds || 600) * 1000;
+    const cdMs = (challenge.resend_after_seconds || 30) * 1000;
+    const tick = () => {
+      const elapsed = Date.now() - issued;
+      const expLeft = Math.max(0, Math.ceil((ttlMs - elapsed) / 1000));
+      const cdLeft = Math.max(0, Math.ceil((cdMs - elapsed) / 1000));
+      const expEl = $(expirySel, card);
+      if (expEl) expEl.textContent = expLeft > 0 ? `Expires in ${fmtMMSS(expLeft)}` : "OTP expired — request a new one";
+      const rsEl = $(resendSel, card);
+      if (rsEl) {
+        if (cdLeft > 0) {
+          rsEl.disabled = true;
+          rsEl.textContent = `Resend OTP (${cdLeft}s)`;
+        } else {
+          rsEl.disabled = false;
+          rsEl.textContent = "Resend fresh OTP";
+        }
+      }
+      if (expLeft <= 0 && cdLeft <= 0) stopTimer();
+    };
+    tick();
+    countdownHandle = setInterval(tick, 1000);
+  };
+
+  const channelToggleHtml = (selected) => `
+    <div class="ch-toggle seg" role="group" aria-label="Choose OTP delivery method">
+      <button type="button" data-otp-ch="email" class="${selected === "email" ? "on" : ""}">${ic("mail", 14, 2)} Email</button>
+      <button type="button" data-otp-ch="sms" class="${selected === "sms" ? "on" : ""}">${ic("phone", 14, 2)} Phone Number (+91)</button>
+    </div>`;
+
   const drawCard = () => {
+    stopTimer();
     if (mfaChallenge) {
       const mLabel = mfaChallenge.method === "totp"
         ? "Authenticator App (6-digit TOTP)"
@@ -137,33 +194,32 @@ function renderLogin() {
               <p class="sub" style="margin:2px 0 0">${esc(mLabel)}</p>
             </div>
           </div>
-          ${typeof maskDemoBanner === "function" ? maskDemoBanner(mfaChallenge, "2-Step code") : ""}
+          ${mfaChallenge.method !== "totp" && typeof otpStatusBanner === "function" ? otpStatusBanner(mfaChallenge, "2-Step code sent") : ""}
           <label class="field">
             <span>Enter 6-digit code or backup recovery code</span>
             <span class="input">${ic("key", 18)}<input id="mfa-code" type="text" autocomplete="one-time-code" placeholder="123456 or ABCD-EFGH" required></span>
           </label>
           <p class="form-error" id="login-error" role="alert" hidden></p>
           <button class="btn btn-ink btn-full" id="mfa-verify" type="submit">Verify &amp; Sign in ${ic("arrow-right", 18, 2)}</button>
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:8px;flex-wrap:wrap">
-            ${mfaChallenge.method !== "totp" ? `<button type="button" class="link-inline" id="mfa-resend">Resend verification code</button>` : `<span class="fine" style="margin:0">Use Google Authenticator, Authy, or a recovery code</span>`}
+          <div class="otp-meta-row">
+            ${mfaChallenge.method !== "totp" ? `<span class="fine" id="mfa-expiry-lbl"></span><button type="button" class="link-inline" id="mfa-resend">Resend OTP</button>` : `<span class="fine" style="margin:0">Use Google Authenticator, Authy, or a recovery code</span>`}
             <button type="button" class="link-inline" id="mfa-cancel">Use another account</button>
           </div>
         </form>`;
-      if (typeof wireCodeFill === "function") wireCodeFill(card, "#mfa-code");
+      if (mfaChallenge.method !== "totp") bindOtpCountdown(mfaChallenge, "#mfa-expiry-lbl", "#mfa-resend");
       const inp = $("#mfa-code", card);
       if (inp) inp.focus();
       $("#mfa-cancel", card).addEventListener("click", () => { mfaChallenge = null; drawCard(); });
       const resend = $("#mfa-resend", card);
       if (resend) {
         resend.addEventListener("click", async () => {
+          const err = $("#login-error", card); if (err) err.hidden = true;
           try {
             const nextCh = await api("/api/auth/mfa/resend", { method: "POST", body: { challenge_id: mfaChallenge.challenge_id } });
-            mfaChallenge = { ...nextCh, mfa_required: true, method: mfaChallenge.method };
+            mfaChallenge = { ...nextCh, mfa_required: true, method: mfaChallenge.method, _issuedAt: Date.now() };
             drawCard();
-            toast("New 2-step code issued.");
-          } catch (e) {
-            const err = $("#login-error", card); err.textContent = e.message; err.hidden = false;
-          }
+            toast("Fresh 2-step OTP sent!", "good");
+          } catch (e) { showLoginErr(e); }
         });
       }
       $("#mfa-form", card).addEventListener("submit", async (e) => {
@@ -173,9 +229,7 @@ function renderLogin() {
         try {
           const user = await api("/api/auth/mfa/verify", { method: "POST", body: { challenge_id: mfaChallenge.challenge_id, code: $("#mfa-code", card).value.trim() } });
           finishSignIn(user);
-        } catch (ex) {
-          err.textContent = ex.message; err.hidden = false; btn.disabled = false;
-        }
+        } catch (ex) { showLoginErr(ex); btn.disabled = false; }
       });
       return;
     }
@@ -204,46 +258,63 @@ function renderLogin() {
           <button class="btn btn-google btn-full" id="google-signin" type="button">${GOOGLE_G_SVG} Continue with Google</button>
         </form>`;
     } else if (mode === "otp") {
+      const isSms = otpChannel === "sms";
       mainFormHtml = `
         <form id="otp-form" novalidate>
           <h2>OTP Sign in</h2>
-          <p class="sub">Sign in with a 6-digit code sent to your email or mobile.</p>
+          <p class="sub">Select Email or Phone Number to receive a fresh 6-digit verification code.</p>
           ${tabsHtml}
-          <label class="field"><span>Registered email or 10-digit mobile</span><span class="input">${ic("phone", 18)}<input id="otp-identity" type="text" value="${esc(otpChallenge ? (otpChallenge._identity || "") : "")}" placeholder="worker@workcheck.demo or 9876500004" required ${otpChallenge ? "readonly" : ""}></span></label>
+          ${otpChallenge ? "" : channelToggleHtml(otpChannel)}
+          <label class="field">
+            <span>${isSms ? "Registered 10-digit mobile (+91)" : "Registered email address"}</span>
+            <span class="input">${ic(isSms ? "phone" : "mail", 18)}<input id="otp-identity" type="${isSms ? "tel" : "email"}" inputmode="${isSms ? "tel" : "email"}" value="${esc(otpChallenge ? (otpChallenge._identity || "") : "")}" placeholder="${isSms ? "+91 98765 00002" : "you@example.com"}" required ${otpChallenge ? "readonly" : ""}></span>
+          </label>
           ${otpChallenge ? `
-            ${typeof maskDemoBanner === "function" ? maskDemoBanner(otpChallenge, "Sign-in OTP") : ""}
-            <label class="field"><span>6-digit OTP code</span><span class="input">${ic("key", 18)}<input id="otp-code" type="text" inputmode="numeric" maxlength="10" placeholder="Enter 6-digit OTP" required></span></label>
+            ${typeof otpStatusBanner === "function" ? otpStatusBanner(otpChallenge, "Sign-in OTP sent") : ""}
+            <label class="field"><span>Enter 6-digit OTP code</span><span class="input">${ic("key", 18)}<input id="otp-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Enter 6-digit OTP from ${isSms ? "SMS" : "email"}" required></span></label>
             <p class="form-error" id="login-error" role="alert" hidden></p>
             <button class="btn btn-ink btn-full" id="otp-verify" type="submit">Verify OTP &amp; Sign in ${ic("arrow-right", 18, 2)}</button>
-            <div style="display:flex;justify-content:space-between;margin-top:8px;">
-              <button type="button" class="link-inline" id="otp-resend">Resend OTP</button>
-              <button type="button" class="link-inline" id="otp-reset">Change email / number</button>
+            <div class="otp-meta-row">
+              <span class="fine" id="otp-expiry-lbl"></span>
+              <div style="display:flex;gap:12px;align-items:center;">
+                <button type="button" class="link-inline" id="otp-resend">Resend OTP</button>
+                <button type="button" class="link-inline" id="otp-reset">Change</button>
+              </div>
             </div>
           ` : `
             <p class="form-error" id="login-error" role="alert" hidden></p>
-            <button class="btn btn-ink btn-full" id="otp-send" type="submit">Send verification OTP ${ic("send", 17, 2)}</button>
+            <button class="btn btn-ink btn-full" id="otp-send" type="submit">Send ${isSms ? "SMS" : "Email"} OTP ${ic("send", 17, 2)}</button>
           `}
           <button class="btn btn-google btn-full" id="google-signin" type="button" style="margin-top:10px;">${GOOGLE_G_SVG} Continue with Google</button>
         </form>`;
     } else {
+      const isSms = forgotChannel === "sms";
       mainFormHtml = `
         <form id="forgot-form" novalidate>
           <h2>Reset Password</h2>
-          <p class="sub">Verify via Email or SMS OTP to set a new password.</p>
+          <p class="sub">Select Email or Phone Number to receive your verification OTP and set a new password.</p>
           ${tabsHtml}
-          <label class="field"><span>Account email or mobile number</span><span class="input">${ic("mail", 18)}<input id="fp-identity" type="text" value="${esc(forgotChallenge ? (forgotChallenge._identity || "") : "")}" placeholder="you@example.com or 9876543210" required ${forgotChallenge ? "readonly" : ""}></span></label>
+          ${forgotChallenge ? "" : channelToggleHtml(forgotChannel)}
+          <label class="field">
+            <span>${isSms ? "Account mobile number (+91)" : "Account email address"}</span>
+            <span class="input">${ic(isSms ? "phone" : "mail", 18)}<input id="fp-identity" type="${isSms ? "tel" : "email"}" inputmode="${isSms ? "tel" : "email"}" value="${esc(forgotChallenge ? (forgotChallenge._identity || "") : "")}" placeholder="${isSms ? "+91 98765 00002" : "you@example.com"}" required ${forgotChallenge ? "readonly" : ""}></span>
+          </label>
           ${forgotChallenge ? `
-            ${typeof maskDemoBanner === "function" ? maskDemoBanner(forgotChallenge, "Reset OTP") : ""}
-            <label class="field"><span>6-digit verification code</span><span class="input">${ic("key", 18)}<input id="fp-code" type="text" inputmode="numeric" maxlength="10" placeholder="6-digit OTP" required></span></label>
-            <label class="field"><span>New password (8+ characters)</span><span class="input">${ic("lock", 18)}<input id="fp-new-pw" type="password" placeholder="At least 8 characters" required></span></label>
+            ${typeof otpStatusBanner === "function" ? otpStatusBanner(forgotChallenge, "Reset OTP sent") : ""}
+            <label class="field"><span>6-digit verification code</span><span class="input">${ic("key", 18)}<input id="fp-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Enter 6-digit OTP from ${isSms ? "SMS" : "email"}" required></span></label>
+            <label class="field"><span>New password (10+ characters)</span><span class="input">${ic("lock", 18)}<input id="fp-new-pw" type="password" minlength="10" placeholder="At least 10 characters" required></span></label>
             <p class="form-error" id="login-error" role="alert" hidden></p>
             <button class="btn btn-ink btn-full" id="fp-submit" type="submit">Reset Password &amp; Sign in ${ic("arrow-right", 18, 2)}</button>
-            <div style="display:flex;justify-content:space-between;margin-top:8px;">
-              <button type="button" class="link-inline" id="fp-cancel">Start over</button>
+            <div class="otp-meta-row">
+              <span class="fine" id="fp-expiry-lbl"></span>
+              <div style="display:flex;gap:12px;align-items:center;">
+                <button type="button" class="link-inline" id="fp-resend">Resend OTP</button>
+                <button type="button" class="link-inline" id="fp-cancel">Start over</button>
+              </div>
             </div>
           ` : `
             <p class="form-error" id="login-error" role="alert" hidden></p>
-            <button class="btn btn-ink btn-full" id="fp-send" type="submit">Send reset code ${ic("send", 17, 2)}</button>
+            <button class="btn btn-ink btn-full" id="fp-send" type="submit">Send ${isSms ? "SMS" : "Email"} Reset OTP ${ic("send", 17, 2)}</button>
           `}
         </form>`;
     }
@@ -252,10 +323,10 @@ function renderLogin() {
       ${mainFormHtml}
       <div class="new-here"><a class="new-card" href="#/setup"><span class="round sm bg-indigo">${ic("building", 16, 2)}</span><span><b>New workplace</b><small>For owners</small></span>${ic("chevron-right", 16)}</a><a class="new-card" href="#/join"><span class="round sm bg-indigo">${ic("ticket", 16, 2)}</span><span><b>Join with a code</b><small>For your team</small></span>${ic("chevron-right", 16)}</a></div>
       <div id="demo-wrap"${authOpts.demo === false ? " hidden" : ""}>
-        <div class="divider"><span>Try a test account (Password, Phone OTP or Google)</span></div>
+        <div class="divider"><span>Try a test account (Password, OTP or Google)</span></div>
         <div class="test-accounts">${TEST_ACCOUNTS.map(([e, p, n, d, i], k) => `<button type="button" class="test-acc" data-k="${k}"><span class="round sm bg-indigo">${ic(i, 16, 2)}</span><span><b>${n}</b><small>${d}</small></span></button>`).join("")}</div>
       </div>
-      <p class="fine">All workers here are fictional. Test accounts work only when demo mode is enabled.${window.WORKCHECK_STATIC_DATA ? " Running in browser demo mode (saves locally in this browser)." : ""} <button type="button" class="link-inline" id="login-privacy">Privacy &amp; DPDP Notice</button></p>`;
+      <p class="fine">All workers here are fictional.${window.WORKCHECK_STATIC_DATA ? " Browser sandbox mode." : ""} <button type="button" class="link-inline" id="login-privacy">Privacy &amp; DPDP Notice</button>${typeof openGatewayModal === "function" ? ` &middot; <button type="button" class="link-inline" id="login-setup-otp">Connect Email / SMS OTP</button>` : ""}</p>`;
 
     $$("[data-auth-mode]", card).forEach((b) => b.addEventListener("click", () => {
       mode = b.dataset.authMode;
@@ -263,6 +334,10 @@ function renderLogin() {
     }));
     const privBtn = $("#login-privacy", card);
     if (privBtn && window.openLegalModal) privBtn.addEventListener("click", () => openLegalModal("privacy"));
+    const setupOtpBtn = $("#login-setup-otp", card);
+    if (setupOtpBtn && typeof openGatewayModal === "function") {
+      setupOtpBtn.addEventListener("click", () => openGatewayModal(() => api("/api/auth/options").then((o) => { if (o) authOpts = o; }).catch(() => {})));
+    }
     const googleBtn = $("#google-signin", card);
     if (googleBtn) googleBtn.addEventListener("click", openGoogleChooser);
 
@@ -276,11 +351,9 @@ function renderLogin() {
       err.hidden = true; btn.disabled = true;
       try {
         const res = await api("/api/auth/login", { method: "POST", body: { email, password } });
-        if (res && res.mfa_required) { mfaChallenge = res; drawCard(); }
+        if (res && res.mfa_required) { mfaChallenge = { ...res, _issuedAt: Date.now() }; drawCard(); }
         else finishSignIn(res);
-      } catch (ex) {
-        err.textContent = ex.message; err.hidden = false; btn.disabled = false;
-      }
+      } catch (ex) { showLoginErr(ex); btn.disabled = false; }
     }));
 
     if (mode === "password") {
@@ -298,27 +371,27 @@ function renderLogin() {
         err.hidden = true; btn.disabled = true;
         try {
           const res = await api("/api/auth/login", { method: "POST", body: { email: $("#email", card).value, password: $("#password", card).value } });
-          if (res && res.mfa_required) { mfaChallenge = res; drawCard(); }
+          if (res && res.mfa_required) { mfaChallenge = { ...res, _issuedAt: Date.now() }; drawCard(); }
           else finishSignIn(res);
-        } catch (ex) {
-          err.textContent = ex.message; err.hidden = false; btn.disabled = false;
-        }
+        } catch (ex) { showLoginErr(ex); btn.disabled = false; }
       });
     } else if (mode === "otp") {
-      if (otpChallenge && typeof wireCodeFill === "function") wireCodeFill(card, "#otp-code");
+      $$("[data-otp-ch]", card).forEach((b) => b.addEventListener("click", () => { otpChannel = b.dataset.otpCh; drawCard(); }));
+      if (otpChallenge) bindOtpCountdown(otpChallenge, "#otp-expiry-lbl", "#otp-resend");
       const otpReset = $("#otp-reset", card);
       if (otpReset) otpReset.addEventListener("click", () => { otpChallenge = null; drawCard(); });
       const otpResend = $("#otp-resend", card);
       if (otpResend) {
         otpResend.addEventListener("click", async () => {
-          const err = $("#login-error", card); err.hidden = true;
+          const err = $("#login-error", card); if (err) err.hidden = true;
           try {
-            const res = await api("/api/auth/otp/login-request", { method: "POST", body: { identity: otpChallenge._identity } });
+            const res = await api("/api/auth/otp/login-request", { method: "POST", body: { identity: otpChallenge._identity, channel: otpChannel } });
             res._identity = otpChallenge._identity;
+            res._issuedAt = Date.now();
             otpChallenge = res;
             drawCard();
-            toast("New OTP generated.");
-          } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+            toast(`Fresh OTP sent via ${otpChannel.toUpperCase()}!`, "good");
+          } catch (ex) { showLoginErr(ex); }
         });
       }
       $("#otp-form", card).addEventListener("submit", async (e) => {
@@ -328,25 +401,42 @@ function renderLogin() {
           const btn = $("#otp-send", card), ident = $("#otp-identity", card).value.trim();
           btn.disabled = true;
           try {
-            const res = await api("/api/auth/otp/login-request", { method: "POST", body: { identity: ident } });
+            const res = await api("/api/auth/otp/login-request", { method: "POST", body: { identity: ident, channel: otpChannel } });
             res._identity = ident;
+            res._issuedAt = Date.now();
             otpChallenge = res;
             drawCard();
-          } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
+            toast(`OTP sent to ${res.masked_target}!`, "good");
+          } catch (ex) { showLoginErr(ex); btn.disabled = false; }
         } else {
           const btn = $("#otp-verify", card); btn.disabled = true;
           try {
             const res = await api("/api/auth/otp/login-verify", { method: "POST", body: { challenge_id: otpChallenge.challenge_id, code: $("#otp-code", card).value.trim() } });
             otpChallenge = null;
-            if (res && res.mfa_required) { mfaChallenge = res; drawCard(); }
+            if (res && res.mfa_required) { mfaChallenge = { ...res, _issuedAt: Date.now() }; drawCard(); }
             else finishSignIn(res);
-          } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
+          } catch (ex) { showLoginErr(ex); btn.disabled = false; }
         }
       });
     } else {
-      if (forgotChallenge && typeof wireCodeFill === "function") wireCodeFill(card, "#fp-code");
+      $$("[data-otp-ch]", card).forEach((b) => b.addEventListener("click", () => { forgotChannel = b.dataset.otpCh; drawCard(); }));
+      if (forgotChallenge) bindOtpCountdown(forgotChallenge, "#fp-expiry-lbl", "#fp-resend");
       const fpCancel = $("#fp-cancel", card);
       if (fpCancel) fpCancel.addEventListener("click", () => { forgotChallenge = null; drawCard(); });
+      const fpResend = $("#fp-resend", card);
+      if (fpResend) {
+        fpResend.addEventListener("click", async () => {
+          const err = $("#login-error", card); if (err) err.hidden = true;
+          try {
+            const res = await api("/api/auth/forgot/request", { method: "POST", body: { identity: forgotChallenge._identity, channel: forgotChannel } });
+            res._identity = forgotChallenge._identity;
+            res._issuedAt = Date.now();
+            forgotChallenge = res;
+            drawCard();
+            toast(`Fresh reset OTP sent via ${forgotChannel.toUpperCase()}!`, "good");
+          } catch (ex) { showLoginErr(ex); }
+        });
+      }
       $("#forgot-form", card).addEventListener("submit", async (e) => {
         e.preventDefault();
         const err = $("#login-error", card); err.hidden = true;
@@ -354,11 +444,13 @@ function renderLogin() {
           const btn = $("#fp-send", card), ident = $("#fp-identity", card).value.trim();
           btn.disabled = true;
           try {
-            const res = await api("/api/auth/forgot/request", { method: "POST", body: { identity: ident } });
+            const res = await api("/api/auth/forgot/request", { method: "POST", body: { identity: ident, channel: forgotChannel } });
             res._identity = ident;
+            res._issuedAt = Date.now();
             forgotChallenge = res;
             drawCard();
-          } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
+            toast(`Reset OTP sent to ${res.masked_target}!`, "good");
+          } catch (ex) { showLoginErr(ex); btn.disabled = false; }
         } else {
           const btn = $("#fp-submit", card); btn.disabled = true;
           try {
@@ -369,7 +461,7 @@ function renderLogin() {
             forgotChallenge = null;
             toast("Password reset cleanly!", "good");
             finishSignIn(res);
-          } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
+          } catch (ex) { showLoginErr(ex); btn.disabled = false; }
         }
       });
     }

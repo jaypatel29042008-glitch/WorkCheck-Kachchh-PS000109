@@ -155,14 +155,23 @@ async function api(path, options = {}) {
     "/api/auth/forgot/", "/api/auth/email/", "/api/auth/phone/", "/api/auth/password",
   ].some((p) => path.startsWith(p));
 
-  // With a server, its answer is final: errors are shown, never replaced by demo data.
-  if (!window.WORKCHECK_STATIC_DATA) {
-    const init = { credentials: "same-origin", method, headers: { "X-Requested-With": "WorkCheck" } };
+  const customApiBase = (() => {
+    try {
+      const gw = JSON.parse(localStorage.getItem("wc_gateway_config") || "{}");
+      const raw = String(gw.apiBase || "").trim().replace(/\/+$/, "");
+      return raw.startsWith("https://") ? raw : "";
+    } catch { return ""; }
+  })();
+
+  // With a server (same-origin OR configured HTTPS custom backend), its answer is final.
+  if (!window.WORKCHECK_STATIC_DATA || customApiBase) {
+    const targetUrl = customApiBase ? `${customApiBase}${path}` : path;
+    const init = { credentials: customApiBase ? "omit" : "same-origin", method, headers: { "X-Requested-With": "WorkCheck" } };
     if (options.body !== undefined) {
       init.body = JSON.stringify(options.body);
       init.headers["Content-Type"] = "application/json";
     }
-    const res = await fetch(path, init);
+    const res = await fetch(targetUrl, init);
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 && !keepScreen401) {
       S.user = null;

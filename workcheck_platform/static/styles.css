@@ -4652,6 +4652,31 @@ a.need:hover span { text-decoration: underline; text-decoration-color: var(--lin
 }
 .demo-otp-banner small { display: block; font-size: 11px; color: var(--ink-3); font-weight: 600 }
 .otp-code-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 17px; letter-spacing: .12em; color: var(--ink) }
+.otp-status-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  margin: 8px 0 12px;
+  border-radius: 14px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+}
+.otp-status-banner > div > b { display: block; font-size: 13px; color: #166534 }
+.otp-status-banner small b { color: var(--ink); font-weight: 700 }
+.otp-status-banner small { display: block; font-size: 12px; color: var(--ink-2); line-height: 1.4 }
+.ch-toggle { width: 100%; display: flex; margin: 0 0 12px }
+.ch-toggle button { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 12.5px; padding: 7px 10px }
+.otp-meta-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.otp-meta-row .fine { margin: 0 }
+button.link-inline:disabled { opacity: .55; cursor: not-allowed; text-decoration: none }
 
 .side-sec-pill {
   font-style: normal;
@@ -4781,7 +4806,7 @@ a.need:hover span { text-decoration: underline; text-decoration-color: var(--lin
 .sec-event-row small { color: var(--ink-3) }
 
 @media (max-width: 760px) {
-  .auth-tabs button { min-height: 44px; font-size: 12px }
+  .auth-tabs button, .ch-toggle button { min-height: 44px; font-size: 12px }
   .sec-totp-wrap, .sec-totp-box { grid-template-columns: 1fr }
   .sec-totp-qr { margin: 0 auto }
   .sec-backup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }

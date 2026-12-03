@@ -7,6 +7,20 @@ This repository ships two synchronized runtime modes from one shared codebase:
 
 ---
 
+## 0. Instant Real Email & SMS OTPs on GitHub Pages (Free Apps Script / EmailJS)
+
+OTP codes are **never shown inside the Reset Password or Sign-In page**. To receive real 6-digit verification OTPs in Gmail (`jaypatel29042008@gmail.com` or any user inbox) directly from GitHub Pages with **zero server hosting cost**:
+
+1. Open [`workcheck_platform/integrations/google_apps_script_otp.gs`](./integrations/google_apps_script_otp.gs) (or click **Connect Email / SMS OTP → Copy Apps Script** right on the Login / Reset screen).
+2. Create a new project at [script.google.com](https://script.google.com/), paste the script, and click **Deploy → New deployment → Web app**:
+   - **Execute as:** `Me` (your Google Account)
+   - **Who has access:** `Anyone`
+3. Paste the generated `https://script.google.com/macros/s/.../exec` Web App URL into **Connect Email / SMS OTP** on the website (or commit ONLY that public `/exec` URL into `js/gateway_config.js` so every visitor receives real Email OTPs automatically while Gmail credentials stay private inside Google servers).
+4. **SMS OTP Delivery:** Either set `SMS_WEBHOOK_URL` inside Apps Script **Script Properties** (Fast2SMS / MSG91 / Twilio relay) or configure a CORS-enabled Cloudflare Worker (`*.workers.dev`) in **Connect Email / SMS OTP → SMS / Backend URL**.
+5. **EmailJS Option:** Enter your `Service ID`, `Template ID`, and domain-locked `Public Key` under **Connect Email / SMS OTP → EmailJS** (`{{to_email}}` and `{{otp_code}}`).
+
+---
+
 ## 1. Connecting Live Google Sign-In & Email Verification (Firebase Spark — ₹0 Free Tier)
 
 1. Go to [Firebase Console](https://console.firebase.google.com/) → **Create project** (Spark free plan, no billing card required).

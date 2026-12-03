@@ -227,12 +227,14 @@
   function normalisePhone(v) {
     let d = String(v || "").replace(/\D/g, "");
     if (d.length === 12 && d.startsWith("91")) d = d.slice(2);
+    else if (d.length === 11 && d.startsWith("0")) d = d.slice(1);
     if (d.length !== 10) return null;
     return d;
   }
   function findAcct(store, raw) {
     const ident = normaliseIdentity(raw);
-    return Object.entries(store.users).find(([k, a]) => k === ident || k === raw || (a.user && a.user.phone === ident));
+    const trimmed = String(raw || "").trim().toLowerCase();
+    return Object.entries(store.users).find(([k, a]) => k === ident || k === trimmed || (a.user && a.user.phone === ident));
   }
   function logSecurityEvent(store, emailKey, action) {
     store.access_logs = store.access_logs || {};
@@ -240,7 +242,38 @@
     list.unshift({ at: nowIso(), action, worker_id: (store.users[emailKey] && store.users[emailKey].user.worker_id) || null });
     store.access_logs[emailKey] = list.slice(0, 15);
   }
-  function genSixDigit() { return String(Math.floor(100000 + Math.random() * 900000)); }
+  function genSixDigit() {
+    if (window.crypto && window.crypto.getRandomValues) {
+      const buf = new Uint32Array(1);
+      window.crypto.getRandomValues(buf);
+      return String(100000 + (buf[0] % 900000));
+    }
+    return String(Math.floor(100000 + Math.random() * 900000));
+  }
+  async function sha256Hex(text) {
+    if (window.crypto && window.crypto.subtle) {
+      const digest = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
+    return String(text);
+  }
+  function getGatewayConfig() {
+    let stored = {};
+    try {
+      const raw = localStorage.getItem("wc_gateway_config");
+      if (raw) stored = JSON.parse(raw) || {};
+    } catch { /* ignore */ }
+    const base = window.WORKCHECK_GATEWAY_CONFIG || {};
+    return {
+      appsScriptUrl: String(stored.appsScriptUrl ?? base.appsScriptUrl ?? "").trim(),
+      appsScriptSmsEnabled: Boolean(stored.appsScriptSmsEnabled ?? base.appsScriptSmsEnabled),
+      emailjsServiceId: String(stored.emailjsServiceId ?? base.emailjsServiceId ?? "").trim(),
+      emailjsTemplateId: String(stored.emailjsTemplateId ?? base.emailjsTemplateId ?? "").trim(),
+      emailjsPublicKey: String(stored.emailjsPublicKey ?? base.emailjsPublicKey ?? "").trim(),
+      smsWebhookUrl: String(stored.smsWebhookUrl ?? base.smsWebhookUrl ?? "").trim(),
+      apiBase: String(stored.apiBase ?? "").trim(),
+    };
+  }
   function genBackupCodes(n = 8) {
     const list = [];
     for (let i = 0; i < n; i++) {
@@ -294,6 +327,7 @@
     if (clean.includes("@")) return clean.toLowerCase();
     const digits = clean.replace(/\D/g, "");
     if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
+    if (digits.length === 11 && digits.startsWith("0")) return digits.slice(1);
     return digits.length === 10 ? digits : clean.toLowerCase();
   }
   function passwordProblem(pw, identity = "") {
@@ -936,32 +970,184 @@
     acct.backup_codes.splice(idx, 1);
     return true;
   }
-  function issueDemoChallenge(store, kind, target, emailKey, channel = "email", ttlSec = 600) {
-    const id = `demo_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-    const code = genSixDigit();
-    store.auth_challenges = store.auth_challenges || {};
-    store.auth_challenges[id] = {
-      id, kind, target, email_key: emailKey, code,
-      attempts: 0, max_attempts: 5, expires_at: Date.now() + ttlSec * 1000, used: false,
-    };
-    saveStore(store);
-    return {
-      challenge_id: id,
-      channel,
-      delivery_channel: "demo_preview",
-      masked_target: maskTarget(target),
-      expires_in_seconds: ttlSec,
-      preview_code: code,
-    };
+  async function issueDemoChallenge(store, ApiError, kind, target, emailKey, channel = "email", ttlSec = 600, purpose = "verification") {
+    const cfg = getGatewayConfig();
+    const nowMs = Date.now();
+    store.otp_cooldowns = store.otp_cooldowns || {};
+    const cdKey = `${channel}:${target}`;
+    const lastMs = Number(store.otp_cooldowns[cdKey] || 0);
+    if (nowMs - lastMs < 30000) {
+      const wait = Math.ceil((30000 - (nowMs - lastMs)) / 1000);
+      throw new ApiError(429, `Please wait ${wait} seconds before requesting a new OTP code.`);
+    }
+
+    const id = `otp_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+
+    // Channel 1: Google Apps Script Serverless OTP Backend (generates & emails/verifies on Google servers)
+    if (cfg.appsScriptUrl && (channel === "email" || cfg.appsScriptSmsEnabled)) {
+      let resp;
+      try {
+        resp = await fetch(cfg.appsScriptUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ action: "send_otp", channel, target, purpose }),
+          redirect: "follow",
+        });
+      } catch {
+        throw new ApiError(502, "Could not reach Google Apps Script OTP endpoint. Check URL and 'Anyone' access permission.");
+      }
+      const txt = await resp.text();
+      let j;
+      try { j = JSON.parse(txt); } catch {
+        throw new ApiError(502, "Google Apps Script returned invalid JSON (ensure deployed as Web App with access: Anyone).");
+      }
+      if (!j.ok) throw new ApiError(j.status || 400, j.error || "Apps Script could not deliver OTP.");
+
+      store.auth_challenges = store.auth_challenges || {};
+      store.auth_challenges[id] = {
+        id, kind, target, email_key: emailKey, channel,
+        remote_provider: "apps_script", remote_challenge_id: j.challenge_id,
+        attempts: 0, max_attempts: 5, expires_at: nowMs + ttlSec * 1000, used: false,
+      };
+      store.otp_cooldowns[cdKey] = nowMs;
+      saveStore(store);
+      return {
+        challenge_id: id,
+        channel,
+        delivery_channel: channel,
+        masked_target: j.masked_target || maskTarget(target),
+        expires_in_seconds: j.expires_in_seconds || ttlSec,
+        resend_after_seconds: 30,
+      };
+    }
+
+    // Channel 2: Direct EmailJS Delivery (client-side static SPA)
+    if (channel === "email" && cfg.emailjsServiceId && cfg.emailjsTemplateId && cfg.emailjsPublicKey) {
+      const code = genSixDigit();
+      let res;
+      try {
+        res = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            service_id: cfg.emailjsServiceId,
+            template_id: cfg.emailjsTemplateId,
+            user_id: cfg.emailjsPublicKey,
+            template_params: {
+              to_email: target,
+              email: target,
+              otp_code: code,
+              passcode: code,
+              code,
+              purpose,
+              app_name: "WorkCheck Kachchh",
+              expiry_minutes: Math.round(ttlSec / 60),
+            },
+          }),
+        });
+      } catch {
+        throw new ApiError(502, "Network error reaching EmailJS delivery API.");
+      }
+      if (!res.ok) throw new ApiError(502, `EmailJS error (${res.status}). Verify Service ID, Template ID & Public Key.`);
+      const codeHash = await sha256Hex(`${id}:${code}`);
+      store.auth_challenges = store.auth_challenges || {};
+      store.auth_challenges[id] = {
+        id, kind, target, email_key: emailKey, channel, code_hash: codeHash,
+        attempts: 0, max_attempts: 5, expires_at: nowMs + ttlSec * 1000, used: false,
+      };
+      store.otp_cooldowns[cdKey] = nowMs;
+      saveStore(store);
+      return {
+        challenge_id: id,
+        channel,
+        delivery_channel: "email",
+        masked_target: maskTarget(target),
+        expires_in_seconds: ttlSec,
+        resend_after_seconds: 30,
+      };
+    }
+
+    // Channel 3: Direct HTTPS SMS Webhook Relay (e.g., Cloudflare Worker wrapping Fast2SMS / MSG91 / Twilio)
+    if (channel === "sms" && cfg.smsWebhookUrl) {
+      const code = genSixDigit();
+      let res;
+      try {
+        res = await fetch(cfg.smsWebhookUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            to: `+91${target}`,
+            phone: target,
+            code,
+            channel: "sms",
+            message: `WorkCheck Kachchh OTP: ${code} (valid 10 min). Never share this code.`,
+          }),
+        });
+      } catch {
+        throw new ApiError(502, "Could not reach configured SMS webhook URL.");
+      }
+      if (!res.ok) throw new ApiError(502, `SMS gateway returned HTTP ${res.status}.`);
+      const codeHash = await sha256Hex(`${id}:${code}`);
+      store.auth_challenges = store.auth_challenges || {};
+      store.auth_challenges[id] = {
+        id, kind, target, email_key: emailKey, channel, code_hash: codeHash,
+        attempts: 0, max_attempts: 5, expires_at: nowMs + ttlSec * 1000, used: false,
+      };
+      store.otp_cooldowns[cdKey] = nowMs;
+      saveStore(store);
+      return {
+        challenge_id: id,
+        channel,
+        delivery_channel: "sms",
+        masked_target: maskTarget(target),
+        expires_in_seconds: ttlSec,
+        resend_after_seconds: 30,
+      };
+    }
+
+    // Never expose OTP codes on screen when no live Email/SMS gateway is configured.
+    throw new ApiError(
+      503,
+      channel === "sms"
+        ? "Live SMS gateway is not connected yet. Connect your free SMS webhook or Google Apps Script SMS relay to receive mobile OTPs."
+        : "Live Email OTP gateway is not connected yet. Connect free Gmail (Google Apps Script) or EmailJS to receive OTP codes in your inbox."
+    );
   }
-  function verifyDemoChallenge(store, ApiError, cid, kind, code) {
+  async function verifyDemoChallenge(store, ApiError, cid, kind, code) {
     const ch = store.auth_challenges && store.auth_challenges[cid];
     if (!ch || ch.kind !== kind || ch.used || Date.now() > ch.expires_at) {
-      throw new ApiError(400, "Verification session expired or invalid. Request a new code.");
+      throw new ApiError(400, "Verification session expired or invalid. Request a new OTP.");
     }
     if (ch.attempts >= ch.max_attempts) throw new ApiError(429, "Too many incorrect attempts. Request a new code.");
     const clean = String(code || "").trim().replace(/[-\s]/g, "");
-    if (clean !== ch.code) {
+    if (!clean) throw new ApiError(400, "Enter the 6-digit verification code.");
+
+    if (ch.remote_provider === "apps_script") {
+      const cfg = getGatewayConfig();
+      if (!cfg.appsScriptUrl) throw new ApiError(503, "Apps Script URL missing.");
+      let resp;
+      try {
+        resp = await fetch(cfg.appsScriptUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ action: "verify_otp", challenge_id: ch.remote_challenge_id, code: clean }),
+          redirect: "follow",
+        });
+      } catch {
+        throw new ApiError(502, "Could not reach Google Apps Script to verify OTP.");
+      }
+      const j = JSON.parse(await resp.text().catch(() => "{}"));
+      if (!j.ok) {
+        ch.attempts += 1;
+        saveStore(store);
+        throw new ApiError(j.status || 401, j.error || "That verification code is not right.");
+      }
+      ch.used = true;
+      return ch;
+    }
+
+    const candHash = await sha256Hex(`${cid}:${clean}`);
+    if (candHash !== ch.code_hash) {
       ch.attempts += 1;
       saveStore(store);
       throw new ApiError(401, "That verification code is not right.");
@@ -969,7 +1155,7 @@
     ch.used = true;
     return ch;
   }
-  function issueMfaOrSessionDemo(store, emailKey, acct, action) {
+  async function issueMfaOrSessionDemo(store, ApiError, emailKey, acct, action) {
     if (!acct.user.mfa_enabled) {
       logSecurityEvent(store, emailKey, action);
       saveStore(store);
@@ -981,14 +1167,14 @@
       store.auth_challenges = store.auth_challenges || {};
       store.auth_challenges[cid] = {
         id: cid, kind: "mfa_login", target: "authenticator", email_key: emailKey,
-        code: "", attempts: 0, max_attempts: 5, expires_at: Date.now() + 600000, used: false,
+        code_hash: "", attempts: 0, max_attempts: 5, expires_at: Date.now() + 600000, used: false,
       };
       saveStore(store);
       return { mfa_required: true, challenge_id: cid, method: "totp", masked_target: "Authenticator app", expires_in_seconds: 600 };
     }
     const ch = method === "sms" && acct.user.phone ? "sms" : "email";
     const tgt = ch === "sms" ? acct.user.phone : acct.email;
-    const info = issueDemoChallenge(store, "mfa_login", tgt, emailKey, ch, 600);
+    const info = await issueDemoChallenge(store, ApiError, "mfa_login", tgt, emailKey, ch, 600, "2FA Login");
     return { mfa_required: true, method: ch, ...info };
   }
 
@@ -1004,6 +1190,9 @@
     if (p === "/api/auth/options") {
       const su = currentSessionUser(store);
       const fbCfg = getFirebaseConfigDemo();
+      const gwCfg = getGatewayConfig();
+      const emailLive = Boolean(gwCfg.appsScriptUrl || (gwCfg.emailjsServiceId && gwCfg.emailjsTemplateId && gwCfg.emailjsPublicKey));
+      const smsLive = Boolean(gwCfg.smsWebhookUrl || (gwCfg.appsScriptUrl && gwCfg.appsScriptSmsEnabled));
       return {
         demo: true,
         env: "browser-demo",
@@ -1015,8 +1204,10 @@
           google_client_id: null,
           firebase_configured: Boolean(fbCfg && fbCfg.apiKey && fbCfg.projectId),
           firebase_config: fbCfg || null,
-          email_live: false,
-          sms_live: false,
+          email_live: emailLive,
+          sms_live: smsLive,
+          apps_script_configured: Boolean(gwCfg.appsScriptUrl),
+          emailjs_configured: Boolean(gwCfg.emailjsServiceId && gwCfg.emailjsTemplateId && gwCfg.emailjsPublicKey),
           demo_fallback_enabled: true,
           totp_available: true,
         },
@@ -1036,7 +1227,7 @@
     if (p === "/api/auth/login" && method === "POST") {
       const found = findAcct(store, body.email);
       if (!found || found[1].password !== body.password) throw new ApiError(401, "That email or password is not right.");
-      return issueMfaOrSessionDemo(store, found[0], found[1], "login");
+      return await issueMfaOrSessionDemo(store, ApiError, found[0], found[1], "login");
     }
     if (p === "/api/auth/mfa/verify" && method === "POST") {
       const ch = store.auth_challenges && store.auth_challenges[body.challenge_id];
@@ -1047,15 +1238,22 @@
       const acct = store.users[ch.email_key];
       if (!acct) throw new ApiError(404, "Account not found.");
       const code = String(body.code || "").trim();
-      const ok = ch.target === "authenticator"
-        ? (verifyTotpCode(acct.totp_secret, code) || consumeBackupDemo(acct, code))
-        : (code.replace(/[-\s]/g, "") === ch.code || consumeBackupDemo(acct, code));
-      if (!ok) {
-        ch.attempts += 1;
+      if (consumeBackupDemo(acct, code)) {
+        ch.used = true;
+        logSecurityEvent(store, ch.email_key, "mfa_backup_login");
         saveStore(store);
-        throw new ApiError(401, "Invalid 2-step verification or backup code.");
+        return setSessionUser(acct.user, store);
       }
-      ch.used = true;
+      if (ch.target === "authenticator") {
+        if (!verifyTotpCode(acct.totp_secret, code)) {
+          ch.attempts += 1;
+          saveStore(store);
+          throw new ApiError(401, "Invalid 2-step verification or backup code.");
+        }
+        ch.used = true;
+      } else {
+        await verifyDemoChallenge(store, ApiError, body.challenge_id, "mfa_login", code);
+      }
       logSecurityEvent(store, ch.email_key, "mfa_login");
       saveStore(store);
       return setSessionUser(acct.user, store);
@@ -1066,20 +1264,31 @@
       const acct = store.users[ch.email_key];
       if (!acct) throw new ApiError(404, "Account not found.");
       const channel = acct.user.mfa_method === "sms" && acct.user.phone ? "sms" : "email";
-      return issueDemoChallenge(store, "mfa_login", channel === "sms" ? acct.user.phone : acct.email, ch.email_key, channel, 600);
+      return await issueDemoChallenge(store, ApiError, "mfa_login", channel === "sms" ? acct.user.phone : acct.email, ch.email_key, channel, 600, "2FA Login");
     }
     if (p === "/api/auth/otp/login-request" && method === "POST") {
-      const found = findAcct(store, body.identity);
-      if (!found) throw new ApiError(404, "No account found for that email or phone number.");
+      const reqChannel = body.channel === "sms" ? "sms" : body.channel === "email" ? "email" : null;
+      const ident = reqChannel === "sms" ? normalisePhone(body.identity) : normaliseIdentity(body.identity);
+      if (reqChannel === "sms" && !ident) throw new ApiError(400, "Enter a valid 10-digit Indian mobile number.");
+      if (reqChannel === "email" && !String(ident).includes("@")) throw new ApiError(400, "Enter a valid email address.");
+      const found = findAcct(store, ident);
+      if (!found) throw new ApiError(404, "No account found for that email or phone number. Set up your workplace or join with a code first.");
       const [key, acct] = found;
-      const ident = normaliseIdentity(body.identity);
-      const isPhone = /^\d+$/.test(ident);
-      const ch = isPhone ? "sms" : "email";
-      const tgt = isPhone && acct.user.phone ? acct.user.phone : ident;
-      return issueDemoChallenge(store, "otp_login", tgt, key, ch, 600);
+      const useSms = reqChannel === "sms" || (reqChannel === null && /^\d+$/.test(ident));
+      let ch, tgt;
+      if (useSms) {
+        tgt = acct.user.phone || (/^\d{10}$/.test(ident) ? ident : "");
+        if (!tgt) throw new ApiError(400, "No mobile number is linked to this account yet. Use Email OTP or add a mobile number in Security Hub.");
+        ch = "sms";
+      } else {
+        if (!acct.email || !acct.email.includes("@")) throw new ApiError(400, "This account uses a mobile number without an email. Select Phone Number OTP.");
+        tgt = acct.email;
+        ch = "email";
+      }
+      return await issueDemoChallenge(store, ApiError, "otp_login", tgt, key, ch, 600, "OTP Sign-in");
     }
     if (p === "/api/auth/otp/login-verify" && method === "POST") {
-      const ch = verifyDemoChallenge(store, ApiError, body.challenge_id, "otp_login", body.code);
+      const ch = await verifyDemoChallenge(store, ApiError, body.challenge_id, "otp_login", body.code);
       const acct = store.users[ch.email_key];
       if (!acct) throw new ApiError(404, "Account not found.");
       if (String(ch.target).includes("@")) acct.user.email_verified = true;
@@ -1087,7 +1296,7 @@
       const prov = Array.isArray(acct.user.auth_providers) ? acct.user.auth_providers : ["password"];
       if (!prov.includes("otp")) prov.push("otp");
       acct.user.auth_providers = prov;
-      return issueMfaOrSessionDemo(store, ch.email_key, acct, "otp_login");
+      return await issueMfaOrSessionDemo(store, ApiError, ch.email_key, acct, "otp_login");
     }
     if (p === "/api/auth/google" && method === "POST") {
       let targetEmail = body.demo_email ? normaliseIdentity(body.demo_email) : null;
@@ -1115,19 +1324,31 @@
       const prov = Array.isArray(acct.user.auth_providers) ? acct.user.auth_providers : ["password"];
       if (!prov.includes("google")) prov.push("google");
       acct.user.auth_providers = prov;
-      return issueMfaOrSessionDemo(store, key, acct, "google_login");
+      return await issueMfaOrSessionDemo(store, ApiError, key, acct, "google_login");
     }
     if (p === "/api/auth/forgot/request" && method === "POST") {
-      const found = findAcct(store, body.identity);
-      if (!found) throw new ApiError(404, "No account found matching that email or mobile number.");
+      const reqChannel = body.channel === "sms" ? "sms" : body.channel === "email" ? "email" : null;
+      const ident = reqChannel === "sms" ? normalisePhone(body.identity) : normaliseIdentity(body.identity);
+      if (reqChannel === "sms" && !ident) throw new ApiError(400, "Enter a valid 10-digit Indian mobile number.");
+      if (reqChannel === "email" && !String(ident).includes("@")) throw new ApiError(400, "Enter a valid email address.");
+      const found = findAcct(store, ident);
+      if (!found) throw new ApiError(404, "No account found matching that email or mobile number. Create a workplace or join with an invite code first.");
       const [key, acct] = found;
-      const ident = normaliseIdentity(body.identity);
-      const isPhone = /^\d+$/.test(ident);
-      const ch = isPhone ? "sms" : "email";
-      return issueDemoChallenge(store, "password_reset", isPhone && acct.user.phone ? acct.user.phone : acct.email, key, ch, 900);
+      const useSms = reqChannel === "sms" || (reqChannel === null && /^\d+$/.test(ident));
+      let ch, tgt;
+      if (useSms) {
+        tgt = acct.user.phone || (/^\d{10}$/.test(ident) ? ident : "");
+        if (!tgt) throw new ApiError(400, "No mobile number is linked to this account yet. Switch to Email to reset your password.");
+        ch = "sms";
+      } else {
+        if (!acct.email || !acct.email.includes("@")) throw new ApiError(400, "This account uses a mobile number without email. Switch to Phone Number.");
+        tgt = acct.email;
+        ch = "email";
+      }
+      return await issueDemoChallenge(store, ApiError, "password_reset", tgt, key, ch, 900, "Password Reset");
     }
     if (p === "/api/auth/forgot/reset" && method === "POST") {
-      const ch = verifyDemoChallenge(store, ApiError, body.challenge_id, "password_reset", body.code);
+      const ch = await verifyDemoChallenge(store, ApiError, body.challenge_id, "password_reset", body.code);
       const acct = store.users[ch.email_key];
       if (!acct) throw new ApiError(404, "Account not found.");
       const prob = passwordProblem(body.new_password, acct.email);
@@ -1157,6 +1378,9 @@
       const su = requireUser(store, ApiError);
       const acct = store.users[su.email];
       const fbCfg = getFirebaseConfigDemo();
+      const gwCfg = getGatewayConfig();
+      const emailLive = Boolean(gwCfg.appsScriptUrl || (gwCfg.emailjsServiceId && gwCfg.emailjsTemplateId && gwCfg.emailjsPublicKey));
+      const smsLive = Boolean(gwCfg.smsWebhookUrl || (gwCfg.appsScriptUrl && gwCfg.appsScriptSmsEnabled));
       return {
         user: enrichUser(su, store),
         active_sessions: 1,
@@ -1167,8 +1391,10 @@
           google_live: Boolean(fbCfg && fbCfg.apiKey && fbCfg.projectId),
           firebase_configured: Boolean(fbCfg && fbCfg.apiKey && fbCfg.projectId),
           firebase_config: fbCfg || null,
-          email_live: false,
-          sms_live: false,
+          email_live: emailLive,
+          sms_live: smsLive,
+          apps_script_configured: Boolean(gwCfg.appsScriptUrl),
+          emailjs_configured: Boolean(gwCfg.emailjsServiceId && gwCfg.emailjsTemplateId && gwCfg.emailjsPublicKey),
           demo_fallback_enabled: true,
           totp_available: true,
         },
@@ -1181,11 +1407,11 @@
       if (!target.includes("@")) throw new ApiError(400, "Enter a valid email address to verify.");
       const conflict = findAcct(store, target);
       if (conflict && conflict[0] !== su.email) throw new ApiError(409, "That email is already linked to another account.");
-      return issueDemoChallenge(store, "email_verify", target, su.email, "email", 900);
+      return await issueDemoChallenge(store, ApiError, "email_verify", target, su.email, "email", 900, "Email Verification");
     }
     if (p === "/api/auth/email/verify" && method === "POST") {
       const su = requireUser(store, ApiError);
-      const ch = verifyDemoChallenge(store, ApiError, body.challenge_id, "email_verify", body.code);
+      const ch = await verifyDemoChallenge(store, ApiError, body.challenge_id, "email_verify", body.code);
       if (ch.email_key !== su.email) throw new ApiError(403, "Verification session belongs to another account.");
       const acct = store.users[su.email];
       acct.user.email_verified = true;
@@ -1194,6 +1420,14 @@
         acct.email = ch.target;
         acct.user.email = ch.target;
         store.users[ch.target] = acct;
+        if (store.access_logs && store.access_logs[su.email]) {
+          store.access_logs[ch.target] = store.access_logs[su.email];
+          delete store.access_logs[su.email];
+        }
+        if (store.preferences && store.preferences[su.email]) {
+          store.preferences[ch.target] = store.preferences[su.email];
+          delete store.preferences[su.email];
+        }
       }
       logSecurityEvent(store, acct.email, "email_verified");
       saveStore(store);
@@ -1205,11 +1439,11 @@
       if (!clean) throw new ApiError(400, "Enter a valid 10-digit Indian mobile number.");
       const conflict = findAcct(store, clean);
       if (conflict && conflict[0] !== su.email) throw new ApiError(409, "That mobile number is already linked to another account.");
-      return issueDemoChallenge(store, "phone_verify", clean, su.email, "sms", 600);
+      return await issueDemoChallenge(store, ApiError, "phone_verify", clean, su.email, "sms", 600, "Mobile Verification");
     }
     if (p === "/api/auth/phone/verify" && method === "POST") {
       const su = requireUser(store, ApiError);
-      const ch = verifyDemoChallenge(store, ApiError, body.challenge_id, "phone_verify", body.code);
+      const ch = await verifyDemoChallenge(store, ApiError, body.challenge_id, "phone_verify", body.code);
       if (ch.email_key !== su.email) throw new ApiError(403, "OTP session belongs to another account.");
       const conflict = findAcct(store, ch.target);
       if (conflict && conflict[0] !== su.email) throw new ApiError(409, "That mobile number is already linked to another account.");
@@ -1250,10 +1484,10 @@
       const acct = store.users[su.email];
       if (m === "sms") {
         if (!acct.user.phone) throw new ApiError(400, "Add and verify your mobile number first.");
-        return issueDemoChallenge(store, "mfa_setup", acct.user.phone, su.email, "sms", 600);
+        return await issueDemoChallenge(store, ApiError, "mfa_setup", acct.user.phone, su.email, "sms", 600, "Enable SMS 2FA");
       }
       if (!su.email.includes("@")) throw new ApiError(400, "Verify an email address first to use Email 2-Step verification.");
-      return issueDemoChallenge(store, "mfa_setup", su.email, su.email, "email", 600);
+      return await issueDemoChallenge(store, ApiError, "mfa_setup", su.email, su.email, "email", 600, "Enable Email 2FA");
     }
     if (p === "/api/auth/mfa/enable" && method === "POST") {
       const su = requireUser(store, ApiError);
@@ -1262,7 +1496,7 @@
       if (m === "totp") {
         if (!verifyTotpCode(acct.totp_secret, body.code)) throw new ApiError(401, "Enter the current 6-digit code shown in your Authenticator app.");
       } else {
-        const ch = verifyDemoChallenge(store, ApiError, body.challenge_id, "mfa_setup", body.code);
+        const ch = await verifyDemoChallenge(store, ApiError, body.challenge_id, "mfa_setup", body.code);
         if (ch.email_key !== su.email) throw new ApiError(403, "Verification challenge belongs to another account.");
         if (m === "sms") acct.user.phone_verified = true;
         else acct.user.email_verified = true;

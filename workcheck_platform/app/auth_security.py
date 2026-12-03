@@ -157,6 +157,8 @@ def normalize_phone(value: str) -> str:
     digits = "".join(c for c in str(value or "") if c.isdigit())
     if len(digits) == 12 and digits.startswith("91"):
         digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
     if len(digits) != 10:
         raise HTTPException(400, "Enter a valid 10-digit Indian mobile number.")
     return digits
@@ -271,6 +273,7 @@ def issue_challenge(con, kind: str, target: str, user_id: Optional[int] = None, 
         "delivery_channel": channel if live_sent else "demo_preview",
         "masked_target": mask_target(target),
         "expires_in_seconds": ttl_minutes * 60,
+        "resend_after_seconds": 30,
     }
     if not live_sent:
         out["preview_code"] = code
@@ -393,19 +396,30 @@ def mfa_resend(payload: MfaResendPayload, request: Request):
 
 class OtpLoginRequest(BaseModel):
     identity: str = Field(min_length=3, max_length=120)
+    channel: Optional[Literal["email", "sms"]] = None
 
 
 @router.post("/otp/login-request")
 def otp_login_request(payload: OtpLoginRequest, request: Request):
     limit(OTP_LIMIT, request, "OTP requests")
-    ident = normalise_identity(payload.identity)
+    ident = normalize_phone(payload.identity) if payload.channel == "sms" else normalise_identity(payload.identity)
+    if payload.channel == "email" and "@" not in ident:
+        raise HTTPException(400, "Enter a valid email address for Email OTP.")
     with db() as con:
         user = find_user_by_identity(con, ident)
         if user is None:
             raise HTTPException(404, "No account found for that email or phone number.")
-        is_phone = ident.isdigit()
-        channel = "sms" if is_phone else "email"
-        target = user.get("phone") if is_phone and user.get("phone") else ident
+        use_sms = payload.channel == "sms" or (payload.channel is None and ident.isdigit())
+        if use_sms:
+            target = user.get("phone") or (ident if ident.isdigit() else "")
+            if not target:
+                raise HTTPException(400, "No mobile number is linked to this account yet. Use Email OTP or add a phone number in Security Hub.")
+            channel = "sms"
+        else:
+            if "@" not in user["email"]:
+                raise HTTPException(400, "This account uses a mobile number without email. Choose Phone Number OTP.")
+            target = user["email"]
+            channel = "email"
         return issue_challenge(con, "otp_login", target, user_id=user["id"], ttl_minutes=10, channel=channel)
 
 
@@ -501,19 +515,30 @@ def google_sign_in(payload: GoogleSignInPayload, request: Request, response: Res
 
 class ForgotRequest(BaseModel):
     identity: str = Field(min_length=3, max_length=120)
+    channel: Optional[Literal["email", "sms"]] = None
 
 
 @router.post("/forgot/request")
 def forgot_password_request(payload: ForgotRequest, request: Request):
     limit(OTP_LIMIT, request, "password reset requests")
-    ident = normalise_identity(payload.identity)
+    ident = normalize_phone(payload.identity) if payload.channel == "sms" else normalise_identity(payload.identity)
+    if payload.channel == "email" and "@" not in ident:
+        raise HTTPException(400, "Enter a valid account email address.")
     with db() as con:
         user = find_user_by_identity(con, ident)
         if user is None:
             raise HTTPException(404, "No account found matching that email or mobile number.")
-        is_phone = ident.isdigit()
-        channel = "sms" if is_phone else "email"
-        target = user.get("phone") if is_phone and user.get("phone") else user["email"]
+        use_sms = payload.channel == "sms" or (payload.channel is None and ident.isdigit())
+        if use_sms:
+            target = user.get("phone") or (ident if ident.isdigit() else "")
+            if not target:
+                raise HTTPException(400, "No mobile number is linked to this account yet. Switch to Email to reset your password.")
+            channel = "sms"
+        else:
+            if "@" not in user["email"]:
+                raise HTTPException(400, "This account uses a mobile number without an email. Switch to Phone Number.")
+            target = user["email"]
+            channel = "email"
         return issue_challenge(con, "password_reset", target, user_id=user["id"], ttl_minutes=15, channel=channel)
 
 

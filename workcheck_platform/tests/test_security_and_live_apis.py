@@ -313,14 +313,20 @@ def test_email_phone_verification_otp_login_and_conflict(client):
     assert ph_ver.status_code == 200
     assert ph_ver.json()["user"]["phone"] == "9876544321" and ph_ver.json()["user"]["phone_verified"] is True
 
-    # Sign out, then sign back in passwordlessly using Phone OTP
+    # Sign out, then sign back in passwordlessly using Phone OTP (testing explicit channel + leading-zero format)
     client.post("/api/auth/logout")
-    otp_req = client.post("/api/auth/otp/login-request", json={"identity": "9876544321"})
-    assert otp_req.status_code == 200 and otp_req.json()["channel"] == "sms"
+    otp_req = client.post("/api/auth/otp/login-request", json={"identity": "09876544321", "channel": "sms"})
+    assert otp_req.status_code == 200 and otp_req.json()["channel"] == "sms" and otp_req.json()["resend_after_seconds"] == 30
     otp_ver = client.post("/api/auth/otp/login-verify", json={"challenge_id": otp_req.json()["challenge_id"], "code": otp_req.json()["preview_code"]})
     assert otp_ver.status_code == 200 and otp_ver.json()["email"] == "alpha@workcheck.example"
 
-    # Org B registers cleanly and tries claiming Alpha's verified email/phone -> 409 conflict
+    # Org B registers cleanly with email only (no phone) -> explicit sms reset must return clean 400 error
+    client.post("/api/auth/logout")
+    _register_org(client, "Gamma Salt", "gamma-nophone@workcheck.example", "Gamma-Strong-2026!")
+    assert client.post("/api/auth/forgot/request", json={"identity": "gamma-nophone@workcheck.example", "channel": "sms"}).status_code == 400
+    assert client.post("/api/auth/forgot/request", json={"identity": "gamma-nophone@workcheck.example", "channel": "email"}).status_code == 200
+
+    # Org C registers with mobile number and tries claiming Alpha's verified email/phone -> 409 conflict
     client.post("/api/auth/logout")
     _register_org(client, "Beta Crushers", "9898900112", "Beta-Strong-2026!")
     assert client.post("/api/auth/email/send-verification", json={"email": "alpha@workcheck.example"}).status_code == 409
