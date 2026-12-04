@@ -4662,6 +4662,7 @@ a.need:hover span { text-decoration: underline; text-decoration-color: var(--lin
   background: #f0fdf4;
   border: 1px solid #bbf7d0;
 }
+.otp-status-banner[hidden] { display: none }
 .otp-status-banner > div > b { display: block; font-size: 13px; color: #166534 }
 .otp-status-banner small b { color: var(--ink); font-weight: 700 }
 .otp-status-banner small { display: block; font-size: 12px; color: var(--ink-2); line-height: 1.4 }
@@ -4780,7 +4781,9 @@ button.link-inline:disabled { opacity: .55; cursor: not-allowed; text-decoration
   font-size: 13.5px;
 }
 .sec-stack { display: flex; flex-direction: column; gap: 8px; margin-top: 8px }
-.sec-stack input, .sec-stack select {
+.sec-stack input:not([type=checkbox]), .sec-stack select {
+  width: 100%;
+  box-sizing: border-box;
   min-height: 38px;
   padding: 7px 10px;
   border-radius: 10px;
