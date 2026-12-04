@@ -1189,10 +1189,9 @@ def _ack_remote_revision(device_id: str, remote_rev: Optional[int], org_id: int)
             con.commit()
 
 
-@app.post("/api/node/controls")
-def set_controls(payload: Controls, user=Depends(require("supervisor", "ddo", "clinician"))):
+def _upsert_device_controls(payload: Controls, org_id: int, updated_by: Optional[int]) -> dict:
+    """Persist remote device override values and bump revision for device polling."""
     import json
-    org_id = user.get("org_id") or DEMO_ORG
     with db() as con:
         existing = con.execute("SELECT org_id, settings FROM device_controls WHERE device_id = ?", (payload.device_id,)).fetchone()
         if existing is not None and existing["org_id"] != org_id:
@@ -1201,9 +1200,53 @@ def set_controls(payload: Controls, user=Depends(require("supervisor", "ddo", "c
         values = {k: (getattr(payload, k) if getattr(payload, k) is not None else prev_vals[k]) for k in CONTROL_DEFAULTS}
         con.execute("""INSERT INTO device_controls (device_id, org_id, enabled, settings, rev, updated_at, updated_by) VALUES (?,?,?,?,1,?,?)
                        ON CONFLICT(device_id) DO UPDATE SET enabled=excluded.enabled, settings=excluded.settings, rev=device_controls.rev+1, updated_at=excluded.updated_at, updated_by=excluded.updated_by""",
-                    (payload.device_id, org_id, int(payload.enabled), json.dumps(values), now().isoformat(), user["id"]))
+                    (payload.device_id, org_id, int(payload.enabled), json.dumps(values), now().isoformat(), updated_by))
         con.commit()
         return controls_view(payload.device_id, con, org_id=org_id)
+
+
+@app.post("/api/node/controls")
+def set_controls(payload: Controls, user=Depends(require("supervisor", "ddo", "clinician"))):
+    org_id = user.get("org_id") or DEMO_ORG
+    return _upsert_device_controls(payload, org_id=org_id, updated_by=user["id"])
+
+
+@app.options("/api/v1/{rest:path}", include_in_schema=False)
+def v1_cors_preflight(rest: str):
+    return Response(status_code=204)
+
+
+@app.get("/api/v1/status", dependencies=[Depends(device_key)])
+def device_status(device_id: str = DEFAULT_DEVICE):
+    with db() as con:
+        ctrl = controls_view(device_id, con)
+        org_id = ctrl["org_id"]
+        row = con.execute("SELECT * FROM readings WHERE device_id = ? AND org_id = ? ORDER BY id DESC LIMIT 1", (device_id, org_id)).fetchone()
+        if row is None:
+            row = con.execute("SELECT * FROM readings WHERE org_id = ? ORDER BY id DESC LIMIT 1", (org_id,)).fetchone()
+    return {
+        "status": "ok",
+        "auth": "x-api-key",
+        "device_id": device_id,
+        "controls": ctrl,
+        **remote_control_payload(ctrl),
+        "latest": node_view(row) if row is not None else None,
+    }
+
+
+@app.get("/api/v1/controls", dependencies=[Depends(device_key)])
+def device_get_controls(device_id: str = DEFAULT_DEVICE):
+    with db() as con:
+        ctrl = controls_view(device_id, con)
+    return {**remote_control_payload(ctrl), "controls": ctrl}
+
+
+@app.post("/api/v1/controls", dependencies=[Depends(device_key)])
+def device_set_controls(payload: Controls):
+    with db() as con:
+        c = controls_row(payload.device_id, con)
+    ctrl = _upsert_device_controls(payload, org_id=c["org_id"], updated_by=None)
+    return {**remote_control_payload(ctrl), "controls": ctrl}
 
 
 @app.post("/api/v1/telemetry", dependencies=[Depends(device_key)])
@@ -1437,6 +1480,7 @@ ROOT_STATIC_FILES = {"404.html", "architecture.html", "favicon.ico", "favicon.sv
 
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 app.mount("/assets", StaticFiles(directory=ROOT / "static" / "assets"), name="assets")
+app.mount("/wokwi", StaticFiles(directory=ROOT / "wokwi"), name="wokwi")
 
 
 @app.get("/{path:path}", include_in_schema=False)

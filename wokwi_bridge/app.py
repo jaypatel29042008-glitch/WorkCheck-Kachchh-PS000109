@@ -20,7 +20,8 @@ from typing import Literal, Optional
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 HERE = Path(__file__).resolve().parent
@@ -47,6 +48,12 @@ ALERT_NOTE = "Prototype alerts with placeholder thresholds. They do not diagnose
 DEFAULT_SESSION = {"location_id": "kandla_port", "date": "2025-05-19", "job_id": "port_yard_kandla"}
 
 app = FastAPI(title="PS000109 Wokwi Connection Service", version="1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-API-Key", "X-Requested-With"],
+)
 
 
 # ---------------------------------------------------------------------------
@@ -70,6 +77,8 @@ def runtime_con():
         device_id TEXT PRIMARY KEY, location_id TEXT NOT NULL, date TEXT NOT NULL, job_id TEXT NOT NULL, next_hour INTEGER NOT NULL)""")
     con.execute("""CREATE TABLE IF NOT EXISTS checkins (
         id INTEGER PRIMARY KEY AUTOINCREMENT, worker_id TEXT NOT NULL, device_id TEXT NOT NULL, site_id TEXT NOT NULL, event TEXT NOT NULL, at TEXT NOT NULL)""")
+    con.execute("""CREATE TABLE IF NOT EXISTS device_controls (
+        device_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0, settings TEXT NOT NULL DEFAULT '{}', rev INTEGER NOT NULL DEFAULT 0, updated_at TEXT, ack_rev INTEGER NOT NULL DEFAULT 0, ack_at TEXT)""")
     columns = {r["name"] for r in con.execute("PRAGMA table_info(readings)")}
     for name, kind in (("worker_id", "TEXT"), ("noise_dba", "REAL"), ("noise_dose_pct", "REAL"), ("uv_index", "REAL"), ("uv_dose_sed", "REAL"), ("urine_colour_score", "INTEGER"), ("sample_minutes", "REAL")):
         if name not in columns:
@@ -168,6 +177,18 @@ class Telemetry(BaseModel):
     noise_dba: Optional[float] = Field(default=None, ge=20, le=140)
     urine_colour_score: Optional[int] = Field(default=None, ge=1, le=8)
     sample_minutes: float = Field(default=1.0, gt=0, le=240)
+    remote_rev: Optional[int] = Field(default=None, ge=0)
+
+
+class BridgeControls(BaseModel):
+    device_id: str = Field(default="wokwi-node-01", min_length=1, max_length=64)
+    enabled: bool
+    ambient_temp_c: float = Field(ge=20, le=50)
+    relative_humidity_pct: float = Field(ge=5, le=100)
+    globe_temp_c: float = Field(ge=20, le=70)
+    pm10_0_ug_m3: float = Field(ge=0, le=500)
+    uv_index: float = Field(ge=0, le=14)
+    noise_dba: Optional[float] = Field(default=None, ge=20, le=140)
 
 
 class CheckIn(BaseModel):
@@ -307,6 +328,12 @@ def telemetry(payload: Telemetry):
              payload.globe_temp_c, payload.natural_wet_bulb_c, payload.pm2_5_ug_m3, payload.pm10_0_ug_m3, wbgt, method, workload, pct, LAMP[pct], int(dust_flag), status,
              payload.worker_id, payload.noise_dba, noise_part, payload.uv_index, uv_part, payload.urine_colour_score, payload.sample_minutes))
         reading_id = cur.lastrowid
+        ctrl = _bridge_controls(payload.device_id, con)
+        if payload.remote_rev and payload.remote_rev == ctrl["rev"]:
+            con.execute("UPDATE device_controls SET ack_rev = ?, ack_at = ? WHERE device_id = ?", (payload.remote_rev, now, payload.device_id))
+            ctrl["ack_rev"] = payload.remote_rev
+            ctrl["ack_at"] = now
+        remote = _bridge_remote(ctrl)
     alerts = []
     if noise_part is not None and noise_today > 100:
         alerts.append({"code": "NOISE_DOSE_OVER_100", "message": "Today's noise dose is above 100%: use ear protection. Repeated days lead to a hearing test."})
@@ -314,7 +341,7 @@ def telemetry(payload: Telemetry):
         alerts.append({"code": "UV_HIGH", "message": "High UV: use eye protection, a hat and shade breaks."})
     if payload.urine_colour_score is not None and payload.urine_colour_score >= DARK_URINE_SCORE and wbgt >= HOT_WBGT:
         alerts.append({"code": "HOT_DAY_DARK_URINE", "message": "Hot day and dark urine: drink water and rest. See the clinic if it repeats."})
-    return {"reading_id": reading_id, "wbgt_c": round(wbgt, 2), "wbgt_method": method, "workload_used": workload, "workload_assumed_default": payload.job_id is None,
+    return {**remote, "reading_id": reading_id, "wbgt_c": round(wbgt, 2), "wbgt_method": method, "workload_used": workload, "workload_assumed_default": payload.job_id is None,
             "allowed_work_pct": pct, "lamp": LAMP[pct], "action": ACTION[pct], "all_workloads": all_levels(wbgt), "dust_flag": dust_flag, "dust_note": DUST_NOTE,
             "noise_dose_today_pct": round(noise_today, 1), "uv_dose_today_sed": round(uv_today, 2), "alerts": alerts, "alert_note": ALERT_NOTE,
             "forward_status": status, "source": payload.source}
@@ -378,3 +405,54 @@ def latest(device_id: str):
     if row is None:
         raise HTTPException(404, "No readings yet for this device.")
     return dict(row)
+
+
+CONTROL_DEFAULTS = {"ambient_temp_c": 34.0, "relative_humidity_pct": 45.0, "globe_temp_c": 44.0, "pm10_0_ug_m3": 90.0, "uv_index": 9.0, "noise_dba": 78.0}
+
+
+def _bridge_controls(device_id: str, con) -> dict:
+    import json
+    row = con.execute("SELECT * FROM device_controls WHERE device_id = ?", (device_id,)).fetchone()
+    if row is None:
+        return {"device_id": device_id, "enabled": False, "values": dict(CONTROL_DEFAULTS), "rev": 0, "ack_rev": 0, "ack_at": None, "updated_at": None}
+    return {"device_id": device_id, "enabled": bool(row["enabled"]), "values": {**CONTROL_DEFAULTS, **json.loads(row["settings"])}, "rev": row["rev"], "ack_rev": row["ack_rev"], "ack_at": row["ack_at"], "updated_at": row["updated_at"]}
+
+
+def _bridge_remote(c: dict) -> dict:
+    v = c["values"]
+    return {"r_on": 1 if c["enabled"] else 0, "r_rev": c["rev"], "r_temp": v["ambient_temp_c"], "r_rh": v["relative_humidity_pct"], "r_globe": v["globe_temp_c"], "r_pm10": v["pm10_0_ug_m3"], "r_uv": v["uv_index"], "r_noise": v.get("noise_dba", 78.0)}
+
+
+@app.options("/api/v1/{rest:path}", include_in_schema=False)
+def bridge_preflight(rest: str):
+    return Response(status_code=204)
+
+
+@app.get("/api/v1/status", dependencies=[Depends(check_key)])
+def bridge_status(device_id: str = "wokwi-node-01"):
+    with runtime_con() as con:
+        ctrl = _bridge_controls(device_id, con)
+        row = con.execute("SELECT * FROM readings WHERE device_id = ? ORDER BY id DESC LIMIT 1", (device_id,)).fetchone()
+    return {"status": "ok", "auth": "x-api-key", "device_id": device_id, "controls": ctrl, **_bridge_remote(ctrl), "latest": dict(row) if row is not None else None}
+
+
+@app.get("/api/v1/controls", dependencies=[Depends(check_key)])
+def bridge_get_controls(device_id: str = "wokwi-node-01"):
+    with runtime_con() as con:
+        ctrl = _bridge_controls(device_id, con)
+    return {**_bridge_remote(ctrl), "controls": ctrl}
+
+
+@app.post("/api/v1/controls", dependencies=[Depends(check_key)])
+def bridge_set_controls(payload: BridgeControls):
+    import json
+    with runtime_con() as con:
+        prev = _bridge_controls(payload.device_id, con)["values"]
+        vals = {k: (getattr(payload, k) if getattr(payload, k) is not None else prev[k]) for k in CONTROL_DEFAULTS}
+        stamp = datetime.now(timezone.utc).isoformat()
+        con.execute(
+            "INSERT INTO device_controls (device_id, enabled, settings, rev, updated_at) VALUES (?,?,?,1,?) ON CONFLICT(device_id) DO UPDATE SET enabled=excluded.enabled, settings=excluded.settings, rev=device_controls.rev+1, updated_at=excluded.updated_at",
+            (payload.device_id, int(payload.enabled), json.dumps(vals), stamp),
+        )
+        ctrl = _bridge_controls(payload.device_id, con)
+    return {**_bridge_remote(ctrl), "controls": ctrl}

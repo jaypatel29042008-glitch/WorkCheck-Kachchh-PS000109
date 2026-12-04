@@ -1,0 +1,8 @@
+# Wokwi Arduino Library Dependencies (required for clean Wokwi & wokwi-cli compilation)
+Adafruit GFX Library
+Adafruit SSD1306
+Adafruit BusIO
+DHT sensor library
+Adafruit Unified Sensor
+OneWire
+DallasTemperature

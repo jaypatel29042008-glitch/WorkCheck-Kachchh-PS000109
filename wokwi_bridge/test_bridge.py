@@ -191,3 +191,24 @@ def test_forwarding_success_and_failure(client, monkeypatch):
     reply = client.post("/api/v1/telemetry", json=reading())
     assert reply.status_code == 200 and reply.json()["forward_status"] == "failed_ConnectError"
     assert client.get("/api/v1/readings").json()["count"] == 2
+
+
+def test_bridge_direct_api_controls_and_status(client, monkeypatch):
+    monkeypatch.setenv("BRIDGE_API_KEY", "bridge-direct-key")
+    assert client.get("/api/v1/status").status_code == 401
+    assert client.post("/api/v1/controls", json={"device_id": "d1", "enabled": True, "ambient_temp_c": 36, "relative_humidity_pct": 50, "globe_temp_c": 47, "pm10_0_ug_m3": 120, "uv_index": 9}).status_code == 401
+
+    hdr = {"X-API-Key": "bridge-direct-key"}
+    ctrl_res = client.post(
+        "/api/v1/controls",
+        json={"device_id": "d1", "enabled": True, "ambient_temp_c": 36.5, "relative_humidity_pct": 50, "globe_temp_c": 48.0, "pm10_0_ug_m3": 140, "uv_index": 9.5, "noise_dba": 86},
+        headers=hdr,
+    )
+    assert ctrl_res.status_code == 200 and ctrl_res.json()["r_on"] == 1
+    rev = ctrl_res.json()["r_rev"]
+
+    tel = client.post("/api/v1/telemetry", json=reading(globe_temp_c=48.0, remote_rev=rev), headers=hdr)
+    assert tel.status_code == 200 and tel.json()["r_on"] == 1 and tel.json()["r_rev"] == rev
+    status_res = client.get("/api/v1/status", params={"device_id": "d1"}, headers=hdr)
+    assert status_res.status_code == 200 and status_res.json()["controls"]["ack_rev"] == rev and status_res.json()["latest"]["device_id"] == "d1"
+

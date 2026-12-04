@@ -500,3 +500,50 @@ def test_textbee_and_httpsms_sms_gateway_adapters(client, monkeypatch):
     assert fail_res.status_code == 503
 
 
+def test_direct_api_key_wokwi_status_controls_scoped_cors_and_firmware(client):
+    # Stateless /api/v1/* endpoints require X-API-Key and fail cleanly with 401 when missing/wrong
+    assert client.get("/api/v1/status").status_code == 401
+    assert client.get("/api/v1/controls", headers={"X-API-Key": "wrong"}).status_code == 401
+
+    key = {"X-API-Key": "demo-device-key"}
+    preflight = client.options("/api/v1/telemetry", headers={"Origin": "https://jaypatel29042008-glitch.github.io"})
+    assert preflight.status_code == 204
+    assert preflight.headers.get("access-control-allow-origin") == "*"
+    assert "X-API-Key" in preflight.headers.get("access-control-allow-headers", "")
+
+    # Session routes remain strict without permissive CORS headers
+    assert "access-control-allow-origin" not in client.get("/api/auth/options").headers
+
+    # Set remote override controls directly using X-API-Key
+    set_ctrl = client.post(
+        "/api/v1/controls",
+        json={"device_id": "wokwi-node-01", "enabled": True, "ambient_temp_c": 37.5, "relative_humidity_pct": 48, "globe_temp_c": 51.0, "pm10_0_ug_m3": 155, "uv_index": 10.5, "noise_dba": 82},
+        headers=key,
+    )
+    assert set_ctrl.status_code == 200
+    body_ctrl = set_ctrl.json()
+    assert body_ctrl["r_on"] == 1 and body_ctrl["r_rev"] >= 1 and body_ctrl["r_temp"] == 37.5
+
+    # Telemetry POST confirms remote_rev and exposes live status via GET /api/v1/status
+    tel = client.post(
+        "/api/v1/telemetry",
+        json={"device_id": "wokwi-node-01", "site_id": "kandla_port", "source": "wokwi_simulated", "ambient_temp_c": 37.5, "relative_humidity_pct": 48, "globe_temp_c": 51.0, "pm10_0_ug_m3": 155, "uv_index": 10.5, "noise_dba": 82, "remote_rev": body_ctrl["r_rev"]},
+        headers=key,
+    )
+    assert tel.status_code == 200 and tel.json()["lamp"] == "RED_FLASH"
+    st = client.get("/api/v1/status", params={"device_id": "wokwi-node-01"}, headers=key)
+    assert st.status_code == 200
+    st_json = st.json()
+    assert st_json["auth"] == "x-api-key" and st_json["controls"]["confirmed"] is True and st_json["latest"]["wbgt_c"] > 32.0
+
+    # Firmware files include libraries.txt, wokwi.toml & non-blocking DS18B20 conversion
+    wokwi_dir = core.ROOT / "wokwi"
+    libs_txt = (wokwi_dir / "libraries.txt").read_text(encoding="utf-8")
+    for lib in ("Adafruit GFX Library", "Adafruit SSD1306", "DHT sensor library", "OneWire", "DallasTemperature"):
+        assert lib in libs_txt
+    assert (wokwi_dir / "wokwi.toml").is_file()
+    sketch_txt = (wokwi_dir / "sketch.ino").read_text(encoding="utf-8")
+    assert "setWaitForConversion(false)" in sketch_txt and "X-API-Key" in sketch_txt
+
+
+

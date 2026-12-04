@@ -22,7 +22,7 @@ CSP = "; ".join([
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
     "font-src 'self'",
-    "connect-src 'self' https://api.open-meteo.com https://air-quality-api.open-meteo.com https://api.postalpincode.in https://router.project-osrm.org https://oauth2.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://apis.google.com",
+    "connect-src 'self' http://127.0.0.1:* http://localhost:* https://*.trycloudflare.com https://wokwi.com https://api.wokwi.com https://api.open-meteo.com https://air-quality-api.open-meteo.com https://api.postalpincode.in https://router.project-osrm.org https://oauth2.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://apis.google.com",
     "frame-src https://wokwi.com https://wc-kachchh-26jp.firebaseapp.com https://accounts.google.com",  # Wokwi embed + Firebase OAuth popup handler.
     "object-src 'none'",
     "frame-ancestors 'none'",
@@ -46,6 +46,12 @@ class SecurityHeaders(BaseHTTPMiddleware):
         h["Cross-Origin-Opener-Policy"] = "same-origin"
         if core.HTTPS:
             h["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        # Allow stateless X-API-Key browser calls to device endpoints without weakening session-cookie CORS.
+        if request.url.path.startswith("/api/v1/") or request.url.path == "/health":
+            h["Access-Control-Allow-Origin"] = "*"
+            h["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+            h["Access-Control-Allow-Headers"] = "Content-Type, X-API-Key, X-Requested-With"
+            h["Access-Control-Max-Age"] = "600"
         if request.url.path.startswith("/api/"):
             h["Cache-Control"] = "no-store"
         else:

@@ -1,0 +1,8 @@
+# Wokwi CLI & Simulator Configuration for WorkCheck Kachchh ESP32 Node
+[wokwi]
+version = 1
+gdbServerPort = 3333
+
+[net]
+# Allows Wokwi Gateway / wokwi-cli to reach local WorkCheck API or Bridge
+forward = "127.0.0.1:8090"

@@ -189,8 +189,17 @@ function wokwiStatus(w) {
 let wokwiStreamTimer = null;
 
 async function sendWokwiSimulatedPacket(ctrlOverride = null) {
+  const directApi = window.WorkCheckDirectApi;
+  const directCfg = directApi ? directApi.loadConfig() : null;
   let c = ctrlOverride;
-  if (!c) c = await api("/api/node/controls?device_id=wokwi-node-01").catch(() => null);
+  if (!c) {
+    if (directCfg && directCfg.connected) {
+      const r = await directApi.request(directCfg, `/api/v1/controls?device_id=${encodeURIComponent(directCfg.deviceId || "wokwi-node-01")}`, "GET").catch(() => null);
+      c = r && r.data && r.data.controls ? r.data.controls : null;
+    } else {
+      c = await api("/api/node/controls?device_id=wokwi-node-01").catch(() => null);
+    }
+  }
   const useRemote = Boolean(c && c.enabled && c.values);
   const v = useRemote ? c.values : {};
   const tAir = useRemote ? Number(v.ambient_temp_c) : 35.0 + Math.sin(Date.now() / 15000) * 2.5 + (Math.random() - 0.5) * 0.4;
@@ -202,8 +211,8 @@ async function sendWokwiSimulatedPacket(ctrlOverride = null) {
   const noise = useRemote && v.noise_dba != null ? Number(v.noise_dba) : Math.max(65, 82.0 + Math.sin(Date.now() / 8000) * 7.0 + (Math.random() - 0.5) * 3);
 
   const payload = {
-    device_id: "wokwi-node-01",
-    site_id: "kandla_port",
+    device_id: (directCfg && directCfg.deviceId) || "wokwi-node-01",
+    site_id: (directCfg && directCfg.siteId) || "kandla_port",
     source: "wokwi_simulated",
     ambient_temp_c: Math.round(tAir * 10) / 10,
     relative_humidity_pct: Math.round(rh),
@@ -212,10 +221,27 @@ async function sendWokwiSimulatedPacket(ctrlOverride = null) {
     pm2_5_ug_m3: Math.round(pm25 * 10) / 10,
     uv_index: Math.round(uv * 10) / 10,
     noise_dba: Math.round(noise * 10) / 10,
-    remote_rev: useRemote ? c.rev : 0,
+    remote_rev: useRemote ? (c.rev || 1) : 0,
   };
 
   try {
+    if (directCfg && directCfg.connected) {
+      const tRes = await directApi.sendTelemetry(directCfg, payload);
+      const view = {
+        ...payload,
+        id: tRes.data.reading_id || Date.now(),
+        site_name: (tRes.data.site_name || "Kandla Port"),
+        wbgt_c: tRes.data.wbgt_c,
+        wbgt_method: tRes.data.wbgt_method || "Direct X-API-Key telemetry",
+        jobs: tRes.data.jobs || [],
+        alerts: tRes.data.alerts || [],
+      };
+      S.lastReading = view.id;
+      if ($("#site-live") && view.jobs.length) renderLive(view, `Direct X-API-Key (${tRes.latencyMs} ms)`);
+      const dot = $("#wokwi-status");
+      if (dot) dot.innerHTML = `<span class="pill clear">${ic("key", 14, 2)}Direct API Key synced (${tRes.latencyMs} ms)</span>`;
+      return view;
+    }
     const r = await api("/api/node/simulate", { method: "POST", body: payload });
     S.lastReading = r.id;
     if ($("#site-live")) renderLive(r, useRemote ? "Simulated Wokwi node (using slider controls)" : "Simulated ESP32 packet");
@@ -232,30 +258,32 @@ async function sendWokwiSimulatedPacket(ctrlOverride = null) {
 async function tabWokwi(panel) {
   const state = await api("/api/node/state");
   if (!panel.isConnected) return;
+  const directApi = window.WorkCheckDirectApi;
+  const directCfg = directApi ? directApi.loadConfig() : null;
 
   panel.innerHTML = `<div class="wokwi">
     <div class="wokwi-side">
-      <div id="wokwi-status">${wokwiStatus(state.wokwi)}</div>
+      <div id="wokwi-status">${directCfg && directCfg.connected ? `<span class="pill clear">${ic("key", 14, 2)}Direct X-API-Key active (${directCfg.latencyMs ?? "--"} ms)</span>` : wokwiStatus(state.wokwi)}</div>
       <p class="sub">The site node simulation runs on an ESP32 with air temp, humidity, black globe, dust (PM10/2.5), noise, and UV sensors, driving an OLED display and alert lamp.</p>
       <div style="display:flex;flex-direction:column;gap:8px;width:100%">
         <a class="btn btn-ink" href="#/wokwi" style="justify-content:center">${ic("cpu", 16, 2)} Open Wokwi Node Studio</a>
         <button class="btn btn-ghost" id="btn-stream-wokwi" type="button" style="justify-content:center">
-          ${wokwiStreamTimer ? `${ic("player-stop", 16, 2)} Stop Live Stream` : `${ic("player-play", 16, 2)} Quick Stream to Monitor`}
+          ${wokwiStreamTimer ? `${ic("player-stop", 16, 2)} Stop Live Stream` : `${ic("player-play", 16, 2)} Quick Stream (1s)`}
         </button>
       </div>
     </div>
     <ol class="steps">
       <li>
-        <b>Interactive Wokwi Node Studio (New Dedicated Tab)</b>
-        <span>Open the <b>Wokwi Node</b> tab in the top navigation to explore the windowed circuit simulator, trigger hazard scenarios, and review the 9-part hardware engineering breakdown.</span>
+        <b>Instant ESP32 Hardware Bench (0 ms)</b>
+        <span>Open the <b>Wokwi node</b> studio tab for the zero-lag interactive OLED canvas, live output LED/buzzer manager, and firmware compile verifier.</span>
       </li>
       <li>
         <b>Quick Stream to this Site Monitor</b>
-        <span>Click <b>"Quick Stream to Monitor"</b> above to stream simulated packets and watch the WBGT dial, dust alarm, and supervisor rest directives update in real time.</span>
+        <span>Click <b>"Quick Stream (1s)"</b> to send high-speed packets and watch the WBGT dial, dust alarm, and supervisor rest directives update every second.</span>
       </li>
       <li>
-        <b>Connect the real Wokwi sketch</b>
-        <span>Run <code>cloudflared tunnel --url http://localhost:8090</code>, paste the address it prints into the sketch (the edits are in <code>wokwi/wokwi_platform_patch.ino</code>), and press play in Wokwi. Keep the Wokwi tab in front.</span>
+        <b>Direct API Key Connection</b>
+        <span>Configure your endpoint URL + <code>X-API-Key</code> inside <b>Wokwi node</b> to bypass queues and sync sliders/telemetry directly over <code>/api/v1/*</code>.</span>
       </li>
     </ol>
   </div>
@@ -267,14 +295,14 @@ async function tabWokwi(panel) {
       if (wokwiStreamTimer) {
         clearInterval(wokwiStreamTimer);
         wokwiStreamTimer = null;
-        btnStream.innerHTML = `${ic("player-play", 16, 2)} Quick Stream to Monitor`;
+        btnStream.innerHTML = `${ic("player-play", 16, 2)} Quick Stream (1s)`;
         toast("Simulated stream stopped.");
       } else {
-        toast("Streaming simulated Wokwi ESP32 telemetry...");
+        toast("Streaming fast ESP32 telemetry (1s cadence)...");
         await sendWokwiSimulatedPacket();
         if (!panel.isConnected) return;
         btnStream.innerHTML = `${ic("player-stop", 16, 2)} Stop Live Stream`;
-        wokwiStreamTimer = setInterval(sendWokwiSimulatedPacket, 3000);
+        wokwiStreamTimer = setInterval(sendWokwiSimulatedPacket, 1000);
       }
     });
   }
