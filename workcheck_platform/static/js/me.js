@@ -328,6 +328,8 @@ function renderMe() {
   function wireReferrals() {
     $$(".fac-route-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
+        if (btn.disabled) return;
+        btn.disabled = true;
         const facId = btn.dataset.facId;
         const facName = btn.dataset.facName;
         try {
@@ -344,6 +346,8 @@ function renderMe() {
           toast(reply.message || `Referral to ${facName} noted.`, "good");
         } catch (err) {
           toast(err.message || "Could not note the referral.", "action");
+        } finally {
+          btn.disabled = false;
         }
       });
     });

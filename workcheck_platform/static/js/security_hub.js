@@ -478,6 +478,7 @@ async function openSecurityModal(initialTab = "methods") {
         </div>`;
     }
 
+    host.el.classList.add("sec-modal");
     host.el.innerHTML = `<button class="icon-btn dialog-x" type="button" aria-label="Close">${ic("x")}</button>${tabsHtml}<div id="sec-body">${bodyHtml}</div><p class="form-error" id="sec-err" role="alert" hidden></p>`;
     $(".dialog-x", host.el).addEventListener("click", host.close);
 
@@ -508,6 +509,8 @@ async function openSecurityModal(initialTab = "methods") {
     const sendEmailBtn = $("#sec-send-email", host.el);
     if (sendEmailBtn) {
       sendEmailBtn.addEventListener("click", async () => {
+        if (sendEmailBtn.disabled) return;
+        sendEmailBtn.disabled = true;
         try {
           const emailVal = $("#sec-email-inp", host.el).value.trim();
           const useFb = Boolean(
@@ -530,25 +533,35 @@ async function openSecurityModal(initialTab = "methods") {
           draw();
           pushSandboxOtpNotice(emailChallenge);
           toast("Verification code sent!");
-        } catch (e) { showErr(e); }
+        } catch (e) {
+          sendEmailBtn.disabled = false;
+          showErr(e);
+        }
       });
     }
     const confEmailBtn = $("#sec-confirm-email", host.el);
     if (confEmailBtn) {
       confEmailBtn.addEventListener("click", async () => {
+        if (confEmailBtn.disabled) return;
+        confEmailBtn.disabled = true;
         try {
           const r = await api("/api/auth/email/verify", { method: "POST", body: { challenge_id: emailChallenge.challenge_id, code: $("#sec-email-code", host.el).value.trim() } });
           S.user = r.user; data.user = r.user; emailChallenge = null;
           toast("Email verified!", "good");
           if ($(".side")) renderShell();
           draw();
-        } catch (e) { showErr(e); }
+        } catch (e) {
+          confEmailBtn.disabled = false;
+          showErr(e);
+        }
       });
     }
 
     const linkGoogleBtn = $("#sec-link-google", host.el);
     if (linkGoogleBtn) {
       linkGoogleBtn.addEventListener("click", async () => {
+        if (linkGoogleBtn.disabled) return;
+        linkGoogleBtn.disabled = true;
         try {
           let body = { demo_email: u.email };
           if (window.WC_FIREBASE && WC_FIREBASE.isConfigured()) {
@@ -560,7 +573,10 @@ async function openSecurityModal(initialTab = "methods") {
           S.user = r.user; data.user = r.user;
           toast("Google account linked cleanly!", "good");
           draw();
-        } catch (e) { showErr(e); }
+        } catch (e) {
+          linkGoogleBtn.disabled = false;
+          showErr(e);
+        }
       });
     }
 
@@ -580,10 +596,15 @@ async function openSecurityModal(initialTab = "methods") {
     const startTotp = $("#sec-start-totp", host.el);
     if (startTotp) {
       startTotp.addEventListener("click", async () => {
+        if (startTotp.disabled) return;
+        startTotp.disabled = true;
         try {
           totpSetup = await api("/api/auth/mfa/setup/totp", { method: "POST" });
           draw();
-        } catch (e) { showErr(e); }
+        } catch (e) {
+          startTotp.disabled = false;
+          showErr(e);
+        }
       });
     }
     if (totpSetup && $("#sec-totp-qr", host.el) && window.qrcode) {
@@ -595,6 +616,8 @@ async function openSecurityModal(initialTab = "methods") {
     const enableTotp = $("#sec-enable-totp", host.el);
     if (enableTotp) {
       enableTotp.addEventListener("click", async () => {
+        if (enableTotp.disabled) return;
+        enableTotp.disabled = true;
         try {
           const r = await api("/api/auth/mfa/enable", { method: "POST", body: { method: "totp", code: $("#sec-totp-code", host.el).value.trim() } });
           S.user = r.user; data.user = r.user; data.backup_codes_remaining = (r.backup_codes || []).length;
@@ -602,23 +625,33 @@ async function openSecurityModal(initialTab = "methods") {
           toast("2-Step Verification (Authenticator) enabled!", "good");
           if ($(".side")) renderShell();
           draw();
-        } catch (e) { showErr(e); }
+        } catch (e) {
+          enableTotp.disabled = false;
+          showErr(e);
+        }
       });
     }
 
-    const startMfaOtp = async (method) => {
+    const mfaEmailBtn = $("#sec-start-mfa-email", host.el);
+    const startMfaOtp = async (method, btn) => {
+      if (btn && btn.disabled) return;
+      if (btn) btn.disabled = true;
       try {
         mfaSetupChallenge = await api(`/api/auth/mfa/setup/send-code?method=${method}`, { method: "POST" });
         mfaSetupChallenge._method = method;
         draw();
         pushSandboxOtpNotice(mfaSetupChallenge);
-      } catch (e) { showErr(e); }
+      } catch (e) {
+        if (btn) btn.disabled = false;
+        showErr(e);
+      }
     };
-    const mfaEmailBtn = $("#sec-start-mfa-email", host.el);
-    if (mfaEmailBtn) mfaEmailBtn.addEventListener("click", () => startMfaOtp("email"));
+    if (mfaEmailBtn) mfaEmailBtn.addEventListener("click", () => startMfaOtp("email", mfaEmailBtn));
     const enableOtpMfa = $("#sec-enable-otp-mfa", host.el);
     if (enableOtpMfa) {
       enableOtpMfa.addEventListener("click", async () => {
+        if (enableOtpMfa.disabled) return;
+        enableOtpMfa.disabled = true;
         try {
           const r = await api("/api/auth/mfa/enable", {
             method: "POST",
@@ -629,7 +662,10 @@ async function openSecurityModal(initialTab = "methods") {
           toast("2-Step Verification enabled!", "good");
           if ($(".side")) renderShell();
           draw();
-        } catch (e) { showErr(e); }
+        } catch (e) {
+          enableOtpMfa.disabled = false;
+          showErr(e);
+        }
       });
     }
 
@@ -657,10 +693,14 @@ async function openSecurityModal(initialTab = "methods") {
     const revBtn = $("#sec-revoke-others", host.el);
     if (revBtn) {
       revBtn.addEventListener("click", async () => {
+        if (revBtn.disabled) return;
+        revBtn.disabled = true;
         try {
           const r = await api("/api/auth/sessions/revoke-others", { method: "POST" });
           toast(`Signed out ${r.removed} other session(s).`, "good");
-        } catch (e) { showErr(e); }
+        } catch (e) { showErr(e); } finally {
+          revBtn.disabled = false;
+        }
       });
     }
 

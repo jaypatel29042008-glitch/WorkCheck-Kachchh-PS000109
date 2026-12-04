@@ -203,7 +203,8 @@ function renderWorker(p) {
   $("#w-qr").addEventListener("click", () => openPass(c));
   const cta = $("#w-cta");
   if (cta) cta.addEventListener("click", () => {
-    if (p.next.cta === "Review report") $("#w-reports").scrollIntoView({ behavior: "smooth", block: "center" });
+    const repEl = $("#w-reports");
+    if (p.next.cta === "Review report" && repEl) repEl.scrollIntoView({ behavior: "smooth", block: "center" });
     else openRecord(p);
   });
   $$("[data-record]", box).forEach((b) => b.addEventListener("click", () => openRecord(p, b.dataset.record)));
@@ -230,6 +231,8 @@ function renderWorker(p) {
 
     $$(".w-refer-btn", grid).forEach((btn) => {
       btn.addEventListener("click", async () => {
+        if (btn.disabled) return;
+        btn.disabled = true;
         try {
           const rep = await api("/api/facilities/refer", {
             method: "POST",
@@ -240,6 +243,8 @@ function renderWorker(p) {
           toast(rep.message || `Referral to ${btn.dataset.facName} noted.`, "good");
         } catch (e) {
           toast(e.message || "Could not note the referral.", "action");
+        } finally {
+          btn.disabled = false;
         }
       });
     });
@@ -324,6 +329,10 @@ function openPass(c) {
 function openRecord(p, condition) {
   const c = p.card;
   const groups = [["Waiting", p.open_checks], ["Already checked", p.other_checks]].filter(([, list]) => list.length);
+  if (!groups.length) {
+    toast("All scheduled checks are already recorded for this worker.", "action");
+    return;
+  }
   const options = groups.map(([name, list]) => `<optgroup label="${name}">${list.map((k) => `<option value="${esc(k.condition)}"${k.condition === condition ? " selected" : ""}>${esc(k.check)}</option>`).join("")}</optgroup>`).join("");
   const outcomes = [["CHECKED_NOTHING_NOTED", "Nothing noted", "circle-check"], ["CHECKED_FOLLOW_UP_OPEN", "Follow-up needed", "calendar-event"], ["CHECKED_FOLLOW_UP_DONE", "Follow-up done", "clipboard-check"], ["CHECK_DUE", "Still due", "clock-hour-4"], ["CHECK_MISSED", "Missed", "circle-x"]];
   const m = openModal(`<h2>Record a check</h2><p class="sub">For ${esc(c.name)}. Saved to the platform database and shown in their history.</p>
@@ -393,8 +402,16 @@ function renderOrgWorker(p) {
     <p class="fine center">${ic("shield-lock", 14)} Every opening of this record is logged. ${esc(p.label)}</p>
   </div>`;
   $("#w-med").addEventListener("click", async () => {
-    const data = await api("/api/medical");
-    openMedicalForm([c], data.catalogue, c.id, again);
+    const medBtn = $("#w-med");
+    medBtn.disabled = true;
+    try {
+      const data = await api("/api/medical");
+      openMedicalForm([c], data.catalogue, c.id, again);
+    } catch (err) {
+      toast(err.message || "Could not load medical form.", "action");
+    } finally {
+      medBtn.disabled = false;
+    }
   });
   $$("[data-review]", box).forEach((b) => b.addEventListener("click", async () => {
     b.disabled = true;

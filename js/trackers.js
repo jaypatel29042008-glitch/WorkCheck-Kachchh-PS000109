@@ -125,8 +125,18 @@ VIEWS.care = async () => {
       </aside>
     </div>`;
   const again = () => VIEWS.care();
-  $("#med-new").addEventListener("click", () => openMedicalForm(all.workers, data.catalogue, null, again));
-  $$("[data-rec]").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); openMedicalForm(all.workers, data.catalogue, b.dataset.rec, again); }));
+  $("#med-new").addEventListener("click", () => {
+    if (!all.workers.length) {
+      toast("No workers in this organisation yet. Invite workers from Team first.", "action");
+      return;
+    }
+    openMedicalForm(all.workers, data.catalogue, null, again);
+  });
+  $$("[data-rec]").forEach((b) => b.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openMedicalForm(all.workers, data.catalogue, b.dataset.rec, again);
+  }));
   $$("[data-ref]").forEach((b) => b.addEventListener("click", () => {
     const next = b.dataset.status === "sent" ? "attended" : "closed";
     const m = openModal(`<h2>${next === "attended" ? "They went to the facility" : "Close this referral"}</h2><form id="ref-form"><label class="field"><span>What was the outcome? (optional)</span><textarea id="ref-out" rows="3" maxlength="300" placeholder="For example: X-ray clear, come back in a year."></textarea></label><p class="form-error" role="alert" hidden></p><button class="btn btn-ink btn-full" type="submit">Save</button></form>`, "Update referral");
@@ -185,6 +195,14 @@ VIEWS.compliance = async () => {
   const btn = $("#tr-new");
   if (btn) btn.addEventListener("click", () => openTrainingForm(tr, null, again));
   $$("[data-item]").forEach((b) => b.addEventListener("click", async () => {
-    try { await api("/api/site-checks", { method: "POST", body: { site_id: Number(b.dataset.site), item: b.dataset.item, status: b.dataset.v } }); again(); } catch (err) { toast(err.message, "action"); }
+    if (b.disabled) return;
+    b.disabled = true;
+    try {
+      await api("/api/site-checks", { method: "POST", body: { site_id: Number(b.dataset.site), item: b.dataset.item, status: b.dataset.v } });
+      await again();
+    } catch (err) {
+      b.disabled = false;
+      toast(err.message, "action");
+    }
   }));
 };

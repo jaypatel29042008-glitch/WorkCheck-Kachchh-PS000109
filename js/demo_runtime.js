@@ -1010,7 +1010,7 @@
     const cfg = getGatewayConfig();
     const nowMs = Date.now();
     store.otp_cooldowns = store.otp_cooldowns || {};
-    const cdKey = `${channel}:${target}`;
+    const cdKey = `${kind}:${channel}:${target}`;
     const lastMs = Number(store.otp_cooldowns[cdKey] || 0);
     if (nowMs - lastMs < 30000) {
       const wait = Math.ceil((30000 - (nowMs - lastMs)) / 1000);

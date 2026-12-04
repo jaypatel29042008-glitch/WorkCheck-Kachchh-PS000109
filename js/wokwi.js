@@ -253,12 +253,13 @@ function drawOledCanvas(canvas, reading, meta) {
   ctx.font = "bold 11.5px ui-monospace, SFMono-Regular, Menlo, monospace";
   ctx.fillText(`WORKCHECK [${isRem ? "REM" : "LOC"}]`, 10, 16);
 
-  ctx.fillStyle = meta.streaming ? "#34d399" : "#a5b4fc";
-  const badgeW = ctx.measureText(statusTag).width + 10;
+  ctx.fillStyle = meta.txFlash ? "#34d399" : meta.streaming ? "#34d399" : "#a5b4fc";
+  const txLabel = meta.txFlash ? `TX #${meta.packetCount || 1} OK` : statusTag;
+  const badgeW = ctx.measureText(txLabel).width + 10;
   ctx.fillRect(W - badgeW - 8, 4, badgeW, 15);
   ctx.fillStyle = "#050914";
   ctx.font = "bold 10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
-  ctx.fillText(statusTag, W - badgeW - 3, 15);
+  ctx.fillText(txLabel, W - badgeW - 3, 15);
 
   ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
   ctx.beginPath();
@@ -508,6 +509,9 @@ VIEWS.wokwi = async () => {
   let packetSeq = 0;
   let weatherSeq = 0;
   let packetCount = 0;
+  let txFlash = false;
+  let txFlashTimer = null;
+  let sendBtnTimer = null;
   let latestReading = evaluateNodeInstant(values, { site_id: selectedSite });
   const serialLines = [];
   const packetHistory = [];
@@ -748,6 +752,8 @@ VIEWS.wokwi = async () => {
       remoteEnabled,
       streaming: Boolean(powerOn && streamTimer),
       forcedLed,
+      txFlash,
+      packetCount,
     });
 
     const pwrBtn = $("#wk-btn-power");
@@ -759,15 +765,16 @@ VIEWS.wokwi = async () => {
     }
     const tp = $("#wk-transport-pill");
     if (tp) {
+      const pktTxt = packetCount ? ` · Pkt #${packetCount}` : "";
       if (!powerOn) {
         tp.className = "pill none sm";
         tp.innerHTML = `${ic("wifi-off", 14, 2)} Node Powered OFF (Standby)`;
       } else if (streamTimer) {
         tp.className = "pill clear sm";
-        tp.innerHTML = `${ic("broadcast", 14, 2)} Streaming Live (1s)`;
+        tp.innerHTML = `${ic("broadcast", 14, 2)} Streaming Live (1s)${pktTxt}`;
       } else {
         tp.className = "pill clear sm";
-        tp.innerHTML = `${ic("wifi", 14, 2)} Node Connected · Instant Engine (&lt; 2 ms)`;
+        tp.innerHTML = `${ic("wifi", 14, 2)} Node Connected${pktTxt} · Instant Engine (&lt; 2 ms)`;
       }
     }
 
@@ -863,10 +870,17 @@ VIEWS.wokwi = async () => {
   }
 
   async function syncPacket({ syncControls = false, reason = "update" } = {}) {
-    if (S.page !== "wokwi") return;
+    if (S.page !== "wokwi") return null;
     if (!powerOn) {
       renderHardwareNow();
-      return;
+      return null;
+    }
+    const isManual = reason === "manual-send";
+    const sendBtn = $("#wk-btn-send");
+    if (isManual && sendBtn) {
+      clearTimeout(sendBtnTimer);
+      sendBtn.disabled = true;
+      sendBtn.innerHTML = `${ic("send", 14, 2)} Sending...`;
     }
     const seq = ++packetSeq;
     const payload = {
@@ -903,16 +917,25 @@ VIEWS.wokwi = async () => {
         }).catch(() => null);
       }
       const res = await api("/api/node/simulate", { method: "POST", body: payload });
-      if (seq !== packetSeq || S.page !== "wokwi") return;
+      if (S.page !== "wokwi") return null;
+      if (seq !== packetSeq) {
+        if (isManual && sendBtn) {
+          sendBtn.disabled = false;
+          sendBtn.innerHTML = `${ic("send", 14, 2)} Send Packet`;
+        }
+        return null;
+      }
       packetCount++;
       S.lastReading = res.id || S.lastReading;
 
       const rowEval = evaluateNodeInstant(values, { site_id: selectedSite });
+      const wbgtOut = Number(res.wbgt_c ?? rowEval.wbgt_c);
+      const lampOut = (res.jobs && res.jobs[0] && res.jobs[0].lamp) || rowEval.lamp || "GREEN";
       packetHistory.unshift({
         time: new Date().toISOString(),
         site: _siteLabel(selectedSite),
-        wbgt_c: res.wbgt_c ?? rowEval.wbgt_c,
-        lamp: (res.jobs && res.jobs[0] && res.jobs[0].lamp) || rowEval.lamp,
+        wbgt_c: wbgtOut,
+        lamp: lampOut,
         ta: payload.ambient_temp_c,
         rh: payload.relative_humidity_pct,
         tg: payload.globe_temp_c,
@@ -924,11 +947,40 @@ VIEWS.wokwi = async () => {
 
       if (srcPill) { srcPill.className = "pill clear sm"; srcPill.textContent = `Synced · Pkt #${packetCount}`; }
       if (stampEl) stampEl.textContent = `${_siteLabel(selectedSite)} · Packet #${packetCount} · Updated ${new Date().toLocaleTimeString()}`;
-      pushLog(`[TX #${packetCount}] ${_siteLabel(selectedSite)}: Ta=${payload.ambient_temp_c}°C Tg=${payload.globe_temp_c}°C PM10=${payload.pm10_0_ug_m3} -> WBGT=${res.wbgt_c}°C LAMP=${res.jobs && res.jobs[0] ? res.jobs[0].lamp : "OK"}`, "ok");
+      pushLog(`[TX #${packetCount}] ${_siteLabel(selectedSite)}: Ta=${payload.ambient_temp_c}°C Tg=${payload.globe_temp_c}°C PM10=${payload.pm10_0_ug_m3} -> WBGT=${wbgtOut.toFixed(1)}°C LAMP=${lampOut}`, "ok");
+
+      if (isManual) {
+        txFlash = true;
+        clearTimeout(txFlashTimer);
+        txFlashTimer = setTimeout(() => {
+          txFlash = false;
+          if (S.page === "wokwi") renderHardwareNow(res);
+        }, 900);
+        if (sendBtn) {
+          sendBtn.disabled = false;
+          sendBtn.innerHTML = `${ic("circle-check", 14, 2)} Sent #${packetCount}`;
+          sendBtnTimer = setTimeout(() => {
+            if (S.page === "wokwi" && $("#wk-btn-send")) {
+              $("#wk-btn-send").innerHTML = `${ic("send", 14, 2)} Send Packet`;
+            }
+          }, 1400);
+        }
+        toast(`Packet #${packetCount} sent (${_siteLabel(selectedSite)}) · ${wbgtOut.toFixed(1)}°C WBGT (${lampOut})`, "good");
+      }
       renderHardwareNow(res);
-    } catch {
-      packetCount++;
+      return res;
+    } catch (err) {
+      if (S.page !== "wokwi") return null;
+      const errMsg = (err && err.message) || "Could not transmit packet.";
+      if (srcPill) { srcPill.className = "pill action sm"; srcPill.textContent = "Sync error"; }
+      pushLog(`[ERR] ${_siteLabel(selectedSite)} packet failed: ${errMsg}`, "err");
+      if (sendBtn) {
+        sendBtn.disabled = false;
+        sendBtn.innerHTML = `${ic("send", 14, 2)} Send Packet`;
+      }
+      if (isManual) toast(errMsg, "action");
       renderHardwareNow();
+      return null;
     }
   }
 
@@ -947,6 +999,11 @@ VIEWS.wokwi = async () => {
     selectedSite = e.target.value || "kandla_port";
     pushLog(`Switched node location to ${_siteLabel(selectedSite)}`, "info");
     renderHardwareNow();
+    if (!powerOn) {
+      toast(`Site set to ${_siteLabel(selectedSite)} (turn Node Power ON to transmit)`);
+      return;
+    }
+    toast(`Switched node to ${_siteLabel(selectedSite)}`);
     syncPacket({ syncControls: false, reason: `site:${selectedSite}` });
   });
 
@@ -975,7 +1032,9 @@ VIEWS.wokwi = async () => {
       applyValuesToDom();
       renderHardwareNow();
       pushLog(`Loaded ${env.live ? "live Open-Meteo" : "seasonal reference"} conditions for ${_siteLabel(selectedSite)}: ${values.ambient_temp_c}°C, ${values.relative_humidity_pct}% RH`, "ok");
-      toast(`Applied ${env.live ? "live" : "baseline"} conditions for ${_siteLabel(selectedSite)}`);
+      toast(powerOn
+        ? `Applied ${env.live ? "live" : "baseline"} conditions for ${_siteLabel(selectedSite)}`
+        : `Applied weather to sliders (turn Node Power ON to transmit)`);
       await syncPacket({ syncControls: true, reason: "live-weather" });
     } catch (err) {
       toast(err.message || "Could not load live weather.", "action");
@@ -991,6 +1050,11 @@ VIEWS.wokwi = async () => {
     inp.addEventListener("input", (e) => {
       values[k] = Number(e.target.value);
       activeScenario = "";
+      if (!remoteEnabled) {
+        remoteEnabled = true;
+        const rt = $("#wk-remote-toggle");
+        if (rt) rt.checked = true;
+      }
       applyValuesToDom();
       renderHardwareNow();
       clearTimeout(syncDebounceTimer);
@@ -1011,6 +1075,7 @@ VIEWS.wokwi = async () => {
       applyValuesToDom();
       renderHardwareNow();
       pushLog(`Scenario loaded: ${sc.label} (${sc.hint})`, "info");
+      if (!powerOn) toast(`Loaded ${sc.label} (turn Node Power ON to transmit)`);
       syncPacket({ syncControls: true, reason: `scenario:${sc.id}` });
     });
   });
@@ -1019,14 +1084,18 @@ VIEWS.wokwi = async () => {
     remoteEnabled = Boolean(e.target.checked);
     renderHardwareNow();
     pushLog(`Source switched -> ${remoteEnabled ? "[REM] Website sliders" : "[LOC] Virtual sensors"}`, "info");
+    toast(remoteEnabled ? "Override [REM]: Sliders control the node" : "Local [LOC]: Virtual onboard sensors mode");
     syncPacket({ syncControls: true, reason: "remote-toggle" });
   });
 
   // Power ON / OFF master toggle
-  function setNodePower(on) {
+  function setNodePower(on, { skipSync = false } = {}) {
     powerOn = Boolean(on);
     if (!powerOn) {
       clearTimeout(syncDebounceTimer);
+      clearTimeout(txFlashTimer);
+      clearTimeout(sendBtnTimer);
+      txFlash = false;
       if (streamTimer) {
         clearInterval(streamTimer);
         streamTimer = null;
@@ -1036,16 +1105,22 @@ VIEWS.wokwi = async () => {
       forcedLed = false;
       forcedBuzzer = false;
       const ledBtn = $("#wk-btn-test-led");
-      if (ledBtn) { ledBtn.classList.remove("btn-ink"); ledBtn.classList.add("btn-ghost"); }
+      if (ledBtn) {
+        ledBtn.classList.remove("btn-ink");
+        ledBtn.classList.add("btn-ghost");
+        ledBtn.innerHTML = `${ic("broadcast", 14, 2)} Pulse Red LED`;
+      }
       piezo.setActive(false);
       pushLog("ESP32 Node powered OFF (standby sleep mode)", "info");
       toast("Wokwi node powered OFF");
       renderHardwareNow();
     } else {
       pushLog(`ESP32 Node powered ON (${_siteLabel(selectedSite)})`, "ok");
-      toast("Wokwi node powered ON");
       renderHardwareNow();
-      syncPacket({ syncControls: true, reason: "power-on" });
+      if (!skipSync) {
+        toast("Wokwi node powered ON", "good");
+        syncPacket({ syncControls: true, reason: "power-on" });
+      }
     }
   }
   $("#wk-btn-power")?.addEventListener("click", () => setNodePower(!powerOn));
@@ -1054,9 +1129,12 @@ VIEWS.wokwi = async () => {
   $("#wk-btn-test-led").addEventListener("click", () => {
     if (!powerOn) setNodePower(true);
     forcedLed = !forcedLed;
-    $("#wk-btn-test-led").classList.toggle("btn-ink", forcedLed);
-    $("#wk-btn-test-led").classList.toggle("btn-ghost", !forcedLed);
+    const ledBtn = $("#wk-btn-test-led");
+    ledBtn.classList.toggle("btn-ink", forcedLed);
+    ledBtn.classList.toggle("btn-ghost", !forcedLed);
+    ledBtn.innerHTML = forcedLed ? `${ic("broadcast", 14, 2)} Stop LED Test` : `${ic("broadcast", 14, 2)} Pulse Red LED`;
     pushLog(`Output test: Red Strobe LED GPIO26 ${forcedLed ? "FORCED ON (160ms strobe)" : "returned to auto"}`, "info");
+    toast(forcedLed ? "Red Strobe LED GPIO26 test ON" : "Red LED returned to auto mode");
     renderHardwareNow();
   });
 
@@ -1067,6 +1145,7 @@ VIEWS.wokwi = async () => {
     $("#wk-btn-arm-audio").classList.toggle("btn-ink", piezo.armed);
     $("#wk-btn-arm-audio").classList.toggle("btn-ghost", !piezo.armed);
     pushLog(`Piezo GPIO27 audio ${piezo.armed ? "ARMED (sounds during RED_FLASH)" : "MUTED"}`, "info");
+    toast(piezo.armed ? "Piezo buzzer sound enabled (1.8 kHz)" : "Piezo buzzer sound muted");
     renderHardwareNow();
   });
 
@@ -1076,6 +1155,7 @@ VIEWS.wokwi = async () => {
     piezo.beepOnce(280);
     renderHardwareNow();
     pushLog("Piezo GPIO27 test tone: 1800 Hz for 280 ms", "ok");
+    toast("1.8 kHz piezo test tone played");
     setTimeout(() => {
       forcedBuzzer = false;
       if (S.page === "wokwi") renderHardwareNow();
@@ -1083,16 +1163,29 @@ VIEWS.wokwi = async () => {
   });
 
   $("#wk-btn-reset").addEventListener("click", () => {
+    clearTimeout(syncDebounceTimer);
     forcedLed = false;
     forcedBuzzer = false;
     activeScenario = "safe";
+    remoteEnabled = true;
+    const rt = $("#wk-remote-toggle");
+    if (rt) rt.checked = true;
     Object.assign(values, WOKWI_SCENARIOS.safe.values);
-    $("#wk-btn-test-led").classList.remove("btn-ink");
-    $("#wk-btn-test-led").classList.add("btn-ghost");
+    const ledBtn = $("#wk-btn-test-led");
+    ledBtn.classList.remove("btn-ink");
+    ledBtn.classList.add("btn-ghost");
+    ledBtn.innerHTML = `${ic("broadcast", 14, 2)} Pulse Red LED`;
     applyValuesToDom();
-    if (!powerOn) { setNodePower(true); return; }
+    if (!powerOn) {
+      setNodePower(true, { skipSync: true });
+      pushLog("Node woken & reset to Safe Shift baseline", "info");
+      toast("Reset node to Safe Shift baseline", "good");
+      syncPacket({ syncControls: true, reason: "reset-safe" });
+      return;
+    }
     renderHardwareNow();
     pushLog("Reset node to safe baseline & auto actuator control", "info");
+    toast("Reset node to Safe Shift baseline", "good");
     syncPacket({ syncControls: true, reason: "reset-safe" });
   });
 
@@ -1137,11 +1230,12 @@ VIEWS.wokwi = async () => {
 
   // Send single packet & Fast 1s Auto Stream
   $("#wk-btn-send").addEventListener("click", () => {
-    if (!powerOn) { setNodePower(true); return; }
-    syncPacket({ syncControls: false, reason: "manual-send" });
+    clearTimeout(syncDebounceTimer);
+    if (!powerOn) setNodePower(true, { skipSync: true });
+    syncPacket({ syncControls: remoteEnabled, reason: "manual-send" });
   });
   $("#wk-btn-stream").addEventListener("click", () => {
-    if (!powerOn && !streamTimer) setNodePower(true);
+    if (!powerOn && !streamTimer) setNodePower(true, { skipSync: true });
     if (streamTimer) {
       clearInterval(streamTimer);
       streamTimer = null;
@@ -1154,7 +1248,8 @@ VIEWS.wokwi = async () => {
     $("#wk-btn-stream").innerHTML = `${ic("player-stop", 14, 2)} Stop Stream`;
     renderHardwareNow();
     pushLog("Fast 1,000 ms live sensor stream started", "ok");
-    syncPacket({ syncControls: false, reason: "stream-tick" });
+    toast("Live 1s sensor stream started", "good");
+    syncPacket({ syncControls: remoteEnabled, reason: "stream-tick" });
     streamTimer = setInterval(() => {
       if (S.page !== "wokwi" || !powerOn) { clearInterval(streamTimer); streamTimer = null; return; }
       if (!remoteEnabled) {
@@ -1179,9 +1274,12 @@ VIEWS.wokwi = async () => {
     const a = document.createElement("a");
     a.href = url;
     a.download = `workcheck_wokwi_${selectedSite}.csv`;
+    a.style.display = "none";
+    document.body.appendChild(a);
     a.click();
+    a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast(`Exported ${packetHistory.length} node readings to CSV`);
+    toast(`Exported ${packetHistory.length} node readings to CSV`, "good");
   });
 
   $("#wk-btn-clear-log")?.addEventListener("click", () => {
@@ -1190,8 +1288,35 @@ VIEWS.wokwi = async () => {
     if (logHost) logHost.innerHTML = `<div class="wk-log-line wk-log-info"><span class="wk-log-t">[--:--:--]</span><span>Log cleared — move any slider or click Send Packet.</span></div>`;
   });
 
+  const copySourceWithFallback = async (text, title, okMsg) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(okMsg, "good");
+      return true;
+    } catch {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand("copy");
+        ta.remove();
+        if (ok) { toast(okMsg, "good"); return true; }
+      } catch { /* fall through */ }
+    }
+    const m = openModal(`<h2>${esc(title)}</h2><p class="sub">Copy this code cleanly into Wokwi.com:</p><textarea readonly rows="10" style="width:100%;font-family:ui-monospace,monospace;font-size:12px;padding:10px;border-radius:10px;border:1px solid var(--line-2);margin-top:8px;">${esc(text)}</textarea>`, title);
+    const area = $("textarea", m.el);
+    if (area) { area.focus(); area.select(); }
+    return true;
+  };
+
   // Firmware Pre-Flight Self-Test & Copy Helpers
   $("#wk-btn-compile").addEventListener("click", async () => {
+    const btn = $("#wk-btn-compile");
+    if (btn) btn.disabled = true;
     pushLog("--- Running Hardware & Firmware Self-Test ---", "info");
     let remoteLibsFound = false;
     for (const libsPath of ["./workcheck_platform/wokwi/libraries.txt", "./wokwi/libraries.txt"]) {
@@ -1209,35 +1334,36 @@ VIEWS.wokwi = async () => {
     pushLog(`[RESULT] Self-Test PASSED · 7/7 libraries${remoteLibsFound ? " (libraries.txt verified)" : ""} · 0 pin conflicts`, "ok");
     const cp = $("#wk-compile-pill");
     if (cp) { cp.className = "pill clear sm"; cp.innerHTML = `${ic("circle-check", 14, 2)} Self-Test Passed · 7/7 Libs`; }
-    toast("Hardware & firmware self-test passed (7/7 libraries, 0 pin conflicts).");
+    toast("Hardware & firmware self-test passed (7/7 libraries, 0 pin conflicts).", "good");
+    if (btn) btn.disabled = false;
   });
 
   $("#wk-btn-copy-ino").addEventListener("click", async () => {
-    let copied = false;
-    for (const sketchPath of ["./workcheck_platform/wokwi/sketch.ino", "./wokwi/sketch.ino"]) {
-      try {
-        const res = await fetch(sketchPath);
-        if (res.ok) {
-          const text = await res.text();
-          if (text.includes("PLATFORM_URL")) {
-            await navigator.clipboard.writeText(text);
-            copied = true;
-            toast("Copied complete workcheck_platform/wokwi/sketch.ino!");
-            break;
+    const btn = $("#wk-btn-copy-ino");
+    if (btn) btn.disabled = true;
+    let foundText = "";
+    try {
+      for (const sketchPath of ["./workcheck_platform/wokwi/sketch.ino", "./wokwi/sketch.ino"]) {
+        try {
+          const res = await fetch(sketchPath);
+          if (res.ok) {
+            const text = await res.text();
+            if (text.includes("PLATFORM_URL")) { foundText = text; break; }
           }
-        }
-      } catch { /* try next */ }
+        } catch { /* try next */ }
+      }
+      if (foundText) {
+        await copySourceWithFallback(foundText, "Wokwi ESP32 sketch.ino", "Copied complete workcheck_platform/wokwi/sketch.ino!");
+      } else {
+        toast("Open workcheck_platform/wokwi/sketch.ino from the repo.", "action");
+      }
+    } finally {
+      if (btn) btn.disabled = false;
     }
-    if (!copied) toast("Open workcheck_platform/wokwi/sketch.ino from the repo.", "action");
   });
 
   $("#wk-btn-copy-libs").addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(WOKWI_LIBRARIES.join("\n") + "\n");
-      toast("Copied libraries.txt (7 Arduino libraries)!");
-    } catch {
-      toast("Copy from workcheck_platform/wokwi/libraries.txt.", "action");
-    }
+    await copySourceWithFallback(WOKWI_LIBRARIES.join("\n") + "\n", "Wokwi libraries.txt", "Copied libraries.txt (7 Arduino libraries)!");
   });
 
   // Initial instant boot
@@ -1248,6 +1374,8 @@ VIEWS.wokwi = async () => {
 
   onCleanup(() => {
     clearTimeout(syncDebounceTimer);
+    clearTimeout(txFlashTimer);
+    clearTimeout(sendBtnTimer);
     if (streamTimer) { clearInterval(streamTimer); streamTimer = null; }
     piezo.dispose();
   });

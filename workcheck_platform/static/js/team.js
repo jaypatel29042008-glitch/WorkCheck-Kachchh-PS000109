@@ -72,7 +72,10 @@ VIEWS.team = async () => {
   if ($("#inv-first")) $("#inv-first").addEventListener("click", invite);
   $$("[data-show]").forEach((b) => b.addEventListener("click", () => showInvite(b.dataset.show, "")));
   $$("[data-cancel]").forEach((b) => b.addEventListener("click", async () => {
-    try { await api(`/api/org/invites/${encodeURIComponent(b.dataset.cancel)}`, { method: "DELETE" }); toast("Code cancelled."); again(); } catch (err) { toast(err.message, "action"); }
+    if (b.disabled) return;
+    b.disabled = true;
+    try { await api(`/api/org/invites/${encodeURIComponent(b.dataset.cancel)}`, { method: "DELETE" }); toast("Code cancelled."); again(); }
+    catch (err) { b.disabled = false; toast(err.message, "action"); }
   }));
   $("#site-new").addEventListener("click", () => {
     const m = openModal(`<h2>Add a site</h2><form id="site-form"><label class="field"><span>What do people call it?</span><span class="input">${ic("map-pin", 18)}<input id="site-name" required maxlength="80" placeholder="For example, Yard B"></span></label>

@@ -256,23 +256,34 @@ function toast(message, tone = "") {
   toastTimer = setTimeout(() => { el.hidden = true; }, 3800);
 }
 
+let _closeActiveModal = null;
 function openModal(html, label = "Dialog") {
+  if (_closeActiveModal) {
+    const prevClose = _closeActiveModal;
+    _closeActiveModal = null;
+    prevClose(false);
+  }
   const root = $("#modal-root");
   const previous = document.activeElement;
   root.innerHTML = `<div class="overlay"><div class="dialog" role="dialog" aria-modal="true" aria-label="${esc(label)}"><button class="icon-btn dialog-x" type="button" aria-label="Close">${ic("x")}</button>${html}</div></div>`;
   const overlay = $(".overlay", root);
-  const close = () => {
+  let closed = false;
+  const close = (restoreFocus = true) => {
+    if (closed) return;
+    closed = true;
     document.removeEventListener("keydown", onKey);
+    if (_closeActiveModal === close) _closeActiveModal = null;
     root.innerHTML = "";
-    if (previous && previous.focus) previous.focus();
+    if (restoreFocus && previous && previous.focus) previous.focus();
   };
-  const onKey = (e) => { if (e.key === "Escape") close(); };
+  const onKey = (e) => { if (e.key === "Escape") close(true); };
+  _closeActiveModal = close;
   document.addEventListener("keydown", onKey);
-  overlay.addEventListener("mousedown", (e) => { if (e.target === overlay) close(); });
-  $(".dialog-x", root).addEventListener("click", close);
+  overlay.addEventListener("mousedown", (e) => { if (e.target === overlay) close(true); });
+  $(".dialog-x", root).addEventListener("click", () => close(true));
   const first = $("select, input, textarea, .dialog a, .dialog button:not(.dialog-x)", root);
   if (first) first.focus();
-  return { close, el: $(".dialog", root) };
+  return { close: () => close(true), el: $(".dialog", root) };
 }
 
 function logoMark(size = 38) {
@@ -330,7 +341,19 @@ async function openLegalModal(kind) {
         ${S.user ? `<button type="button" class="btn btn-ghost btn-sm" id="priv-export-btn">${ic("download", 14, 2)} Export My Data (JSON)</button>` : ""}
       </div>`, "Privacy & DPDP Notice");
     const cBtn = $("#priv-consent-btn");
-    if (cBtn) cBtn.addEventListener("click", async () => { await api("/api/privacy/consent", { method: "POST" }); toast("Privacy consent timestamp recorded.", "good"); });
+    if (cBtn) {
+      cBtn.addEventListener("click", async () => {
+        cBtn.disabled = true;
+        try {
+          await api("/api/privacy/consent", { method: "POST" });
+          toast("Privacy consent timestamp recorded.", "good");
+        } catch (err) {
+          toast(err.message || "Could not record privacy consent.", "action");
+        } finally {
+          cBtn.disabled = false;
+        }
+      });
+    }
     const eBtn = $("#priv-export-btn");
     if (eBtn) eBtn.addEventListener("click", () => downloadPersonalExport());
   } else if (kind === "terms") {
@@ -357,11 +380,15 @@ async function downloadPersonalExport() {
     if (isPreview()) {
       const data = await api("/api/me/export");
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
+      a.href = url;
       a.download = "workcheck_preview_account_export.json";
+      a.style.display = "none";
+      document.body.appendChild(a);
       a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
       toast("Downloaded preview JSON snapshot.", "good");
     } else {
       window.location.href = "/api/me/export";
@@ -438,11 +465,33 @@ const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 function dayName(iso) { const [y, m, d] = iso.split("-").map(Number); return WEEKDAYS[new Date(y, m - 1, d).getDay()]; }
 function who(w, extra = "") { return `<span class="who">${avatar(w)}<span><b>${esc(w.name)}</b><small>${esc(w.job || "")}${extra}</small></span></span>`; }
 function formError(root, err) { const box = $(".form-error", root); if (box) { box.textContent = err.message || String(err); box.hidden = false; } }
-async function copyText(text) { try { await navigator.clipboard.writeText(text); toast("Copied.", "good"); } catch { toast(text); } }
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Copied.", "good");
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      if (ok) { toast("Copied.", "good"); return true; }
+    } catch { /* ignore */ }
+    toast(text);
+    return false;
+  }
+}
 
 const skeleton = () => `<div class="skel-title"></div><div class="skel-grid"><div></div><div></div><div></div><div></div></div><div class="skel-block"></div>`;
 
 async function route() {
+  if (_closeActiveModal) { const closeM = _closeActiveModal; _closeActiveModal = null; closeM(false); }
   $("#modal-root").innerHTML = "";  // A dialog never outlives the page it was opened on.
   const [first = "", code] = location.hash.replace(/^#\/?/, "").split("/");
   if (!S.user && first === "setup" && window.renderSetup) return renderSetup();

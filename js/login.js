@@ -126,14 +126,20 @@ function renderLogin() {
     }
 
     $$(".google-pick", modal.el).forEach((b) => b.addEventListener("click", () => runGoogle({ demo_email: b.dataset.gEmail })));
-    $("#g-custom-form", modal.el).addEventListener("submit", (e) => {
+    $("#g-custom-form", modal.el).addEventListener("submit", async (e) => {
       e.preventDefault();
       const val = $("#g-custom-email", modal.el).value.trim();
       if (!val) return;
-      if (val.split(".").length === 3 && val.length > 60) {
-        runGoogle(fbCfg ? { firebase_id_token: val } : { id_token: val });
-      } else {
-        runGoogle({ demo_email: val });
+      const subBtn = $("button[type=submit]", e.currentTarget);
+      if (subBtn) subBtn.disabled = true;
+      try {
+        if (val.split(".").length === 3 && val.length > 60) {
+          await runGoogle(fbCfg ? { firebase_id_token: val } : { id_token: val });
+        } else {
+          await runGoogle({ demo_email: val });
+        }
+      } finally {
+        if (subBtn && subBtn.isConnected) subBtn.disabled = false;
       }
     });
   };
