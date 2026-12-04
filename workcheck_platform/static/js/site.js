@@ -189,17 +189,8 @@ function wokwiStatus(w) {
 let wokwiStreamTimer = null;
 
 async function sendWokwiSimulatedPacket(ctrlOverride = null) {
-  const directApi = window.WorkCheckDirectApi;
-  const directCfg = directApi ? directApi.loadConfig() : null;
   let c = ctrlOverride;
-  if (!c) {
-    if (directCfg && directCfg.connected) {
-      const r = await directApi.request(directCfg, `/api/v1/controls?device_id=${encodeURIComponent(directCfg.deviceId || "wokwi-node-01")}`, "GET").catch(() => null);
-      c = r && r.data && r.data.controls ? r.data.controls : null;
-    } else {
-      c = await api("/api/node/controls?device_id=wokwi-node-01").catch(() => null);
-    }
-  }
+  if (!c) c = await api("/api/node/controls?device_id=wokwi-node-01").catch(() => null);
   const useRemote = Boolean(c && c.enabled && c.values);
   const v = useRemote ? c.values : {};
   const tAir = useRemote ? Number(v.ambient_temp_c) : 35.0 + Math.sin(Date.now() / 15000) * 2.5 + (Math.random() - 0.5) * 0.4;
@@ -211,8 +202,8 @@ async function sendWokwiSimulatedPacket(ctrlOverride = null) {
   const noise = useRemote && v.noise_dba != null ? Number(v.noise_dba) : Math.max(65, 82.0 + Math.sin(Date.now() / 8000) * 7.0 + (Math.random() - 0.5) * 3);
 
   const payload = {
-    device_id: (directCfg && directCfg.deviceId) || "wokwi-node-01",
-    site_id: (directCfg && directCfg.siteId) || "kandla_port",
+    device_id: "wokwi-node-01",
+    site_id: "kandla_port",
     source: "wokwi_simulated",
     ambient_temp_c: Math.round(tAir * 10) / 10,
     relative_humidity_pct: Math.round(rh),
@@ -225,23 +216,6 @@ async function sendWokwiSimulatedPacket(ctrlOverride = null) {
   };
 
   try {
-    if (directCfg && directCfg.connected) {
-      const tRes = await directApi.sendTelemetry(directCfg, payload);
-      const view = {
-        ...payload,
-        id: tRes.data.reading_id || Date.now(),
-        site_name: (tRes.data.site_name || "Kandla Port"),
-        wbgt_c: tRes.data.wbgt_c,
-        wbgt_method: tRes.data.wbgt_method || "Direct X-API-Key telemetry",
-        jobs: tRes.data.jobs || [],
-        alerts: tRes.data.alerts || [],
-      };
-      S.lastReading = view.id;
-      if ($("#site-live") && view.jobs.length) renderLive(view, `Direct X-API-Key (${tRes.latencyMs} ms)`);
-      const dot = $("#wokwi-status");
-      if (dot) dot.innerHTML = `<span class="pill clear">${ic("key", 14, 2)}Direct API Key synced (${tRes.latencyMs} ms)</span>`;
-      return view;
-    }
     const r = await api("/api/node/simulate", { method: "POST", body: payload });
     S.lastReading = r.id;
     if ($("#site-live")) renderLive(r, useRemote ? "Simulated Wokwi node (using slider controls)" : "Simulated ESP32 packet");
@@ -258,12 +232,10 @@ async function sendWokwiSimulatedPacket(ctrlOverride = null) {
 async function tabWokwi(panel) {
   const state = await api("/api/node/state");
   if (!panel.isConnected) return;
-  const directApi = window.WorkCheckDirectApi;
-  const directCfg = directApi ? directApi.loadConfig() : null;
 
   panel.innerHTML = `<div class="wokwi">
     <div class="wokwi-side">
-      <div id="wokwi-status">${directCfg && directCfg.connected ? `<span class="pill clear">${ic("key", 14, 2)}Direct X-API-Key active (${directCfg.latencyMs ?? "--"} ms)</span>` : wokwiStatus(state.wokwi)}</div>
+      <div id="wokwi-status">${wokwiStatus(state.wokwi)}</div>
       <p class="sub">The site node simulation runs on an ESP32 with air temp, humidity, black globe, dust (PM10/2.5), noise, and UV sensors, driving an OLED display and alert lamp.</p>
       <div style="display:flex;flex-direction:column;gap:8px;width:100%">
         <a class="btn btn-ink" href="#/wokwi" style="justify-content:center">${ic("cpu", 16, 2)} Open Wokwi Node Studio</a>
@@ -274,16 +246,16 @@ async function tabWokwi(panel) {
     </div>
     <ol class="steps">
       <li>
-        <b>Instant ESP32 Hardware Bench (0 ms)</b>
-        <span>Open the <b>Wokwi node</b> studio tab for the zero-lag interactive OLED canvas, live output LED/buzzer manager, and firmware compile verifier.</span>
+        <b>Interactive Circuit Twin (&lt; 2 ms)</b>
+        <span>Open the <b>Wokwi node</b> studio tab to click any sensor or actuator on the circuit, adjust heat/dust sliders, or test the Red LED &amp; piezo buzzer directly.</span>
       </li>
       <li>
         <b>Quick Stream to this Site Monitor</b>
-        <span>Click <b>"Quick Stream (1s)"</b> to send high-speed packets and watch the WBGT dial, dust alarm, and supervisor rest directives update every second.</span>
+        <span>Click <b>"Quick Stream (1s)"</b> to send live ESP32 packets every second and watch the WBGT dial, dust alerts, and work/rest bar update in real time.</span>
       </li>
       <li>
-        <b>Direct API Key Connection</b>
-        <span>Configure your endpoint URL + <code>X-API-Key</code> inside <b>Wokwi node</b> to bypass queues and sync sliders/telemetry directly over <code>/api/v1/*</code>.</span>
+        <b>Pull Live Kachchh Weather &amp; Cloud IDE</b>
+        <span>Inside <b>Wokwi node</b>, load real Open-Meteo weather for any Kachchh site into the simulated sensors, export CSV logs, or switch to the embedded Wokwi.com Cloud IDE anytime.</span>
       </li>
     </ol>
   </div>
