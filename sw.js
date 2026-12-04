@@ -1,5 +1,5 @@
 "use strict";
-const CACHE = "workcheck-shell-v15";
+const CACHE = "workcheck-shell-v16";
 const SHELL_URLS = [
   "./",
   "./index.html",

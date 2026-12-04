@@ -454,6 +454,7 @@ async function signOut() {
   await api("/api/auth/logout", { method: "POST" }).catch(() => { });
   runCleanup();
   if (typeof clearSandboxInbox === "function") clearSandboxInbox();
+  document.body.classList.remove("wc-has-nav");
   S.user = null; S.page = null; S.workers = null; S.current = null; S.wf = { level: "", search: "" };
   location.hash = "";
   renderLogin();
@@ -494,24 +495,29 @@ async function route() {
   if (_closeActiveModal) { const closeM = _closeActiveModal; _closeActiveModal = null; closeM(false); }
   $("#modal-root").innerHTML = "";  // A dialog never outlives the page it was opened on.
   const [first = "", code] = location.hash.replace(/^#\/?/, "").split("/");
-  if (!S.user && first === "setup" && window.renderSetup) return renderSetup();
-  if (!S.user && first === "join" && window.renderJoin) return renderJoin(code);
-  if (!S.user) return renderLogin();
+  if (!S.user && first === "setup" && window.renderSetup) { document.body.classList.remove("wc-has-nav"); return renderSetup(); }
+  if (!S.user && first === "join" && window.renderJoin) { document.body.classList.remove("wc-has-nav"); return renderJoin(code); }
+  if (!S.user) { document.body.classList.remove("wc-has-nav"); return renderLogin(); }
   const [page = "", arg] = location.hash.replace(/^#\/?/, "").split("/");
   const allowed = NAV[S.user.role].map((n) => n[0]);
   if (!allowed.includes(page)) { location.replace(`#/${allowed[0]}`); return; }
   if (S.user.role === "worker") {
+    document.body.classList.remove("wc-has-nav");
     if (!$(".me")) $("#app").innerHTML = `<main class="me" id="main" tabindex="-1">${skeleton()}</main>`;
     return VIEWS.me();
   }
   if (!$("#view")) { renderShell(); S.page = null; }
+  document.body.classList.add("wc-has-nav");
   $$("[data-nav]").forEach((a) => { if (a.dataset.nav === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   if (S.page !== page) {
     runCleanup();
     S.page = page;
     $("#main").scrollTop = 0;
+    if (isPhone()) scrollTo(0, 0);
     $("#main").classList.toggle("flush", page === "workers");
     $("#view").innerHTML = skeleton();
+  } else if (isPhone()) {
+    scrollTo(0, 0);
   }
   try {
     await VIEWS[page](arg);
