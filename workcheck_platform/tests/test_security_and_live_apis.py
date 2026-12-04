@@ -546,4 +546,38 @@ def test_direct_api_key_wokwi_status_controls_scoped_cors_and_firmware(client):
     assert "setWaitForConversion(false)" in sketch_txt and "X-API-Key" in sketch_txt
 
 
+def test_firebase_verify_email_endpoint_and_incident_site_tenant_check(client, monkeypatch):
+    # Register Org A & Org B to verify both Firebase email endpoint and cross-tenant incident isolation
+    _register_org(client, "Alpha Salt", "alpha-fb@workcheck.example", "Alpha-Strong-2026!")
+
+    # Unconfigured Firebase key in backend fails closed with 503
+    monkeypatch.delenv("WC_FIREBASE_WEB_API_KEY", raising=False)
+    res_unconf = client.post("/api/auth/firebase-verify-email", json={"firebase_id_token": "x" * 30})
+    assert res_unconf.status_code == 503
+
+    # Configured Firebase key verifies upstream token and marks email_verified = True
+    monkeypatch.setenv("WC_FIREBASE_WEB_API_KEY", "fake-web-key")
+
+    class _FbResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"users": [{"localId": "fb-uid-1", "email": "alpha-verified@workcheck.example", "emailVerified": True}]}
+
+    monkeypatch.setattr(httpx, "post", lambda *a, **kw: _FbResp())
+    res_ok = client.post("/api/auth/firebase-verify-email", json={"firebase_id_token": "valid-firebase-id-token-123456"})
+    assert res_ok.status_code == 200
+    body = res_ok.json()
+    assert body["ok"] is True and body["user"]["email_verified"] is True and body["user"]["email"] == "alpha-verified@workcheck.example"
+
+    # Cross-tenant incident site_id spoofing is rejected with 400
+    res_bad_site = client.post(
+        "/api/incidents",
+        json={"kind": "heat", "severity": "minor", "what": "Cross tenant site test", "site_id": 999999},
+    )
+    assert res_bad_site.status_code == 400
+
+
+
 

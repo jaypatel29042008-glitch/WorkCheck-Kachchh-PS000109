@@ -231,6 +231,16 @@ function drawOledCanvas(canvas, reading, meta) {
   ctx.fillStyle = "#050914";
   ctx.fillRect(0, 0, W, H);
 
+  if (meta.powerOn === false) {
+    ctx.fillStyle = "#334155";
+    ctx.font = "bold 13px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.fillText("ESP32 SLEEP · POWER OFF", 24, 56);
+    ctx.fillStyle = "#475569";
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.fillText("Click Node Power ON to wake", 24, 78);
+    return;
+  }
+
   ctx.fillStyle = "rgba(125, 211, 252, 0.04)";
   for (let y = 0; y < H; y += 2) ctx.fillRect(0, y, W, 1);
 
@@ -288,12 +298,13 @@ function drawOledCanvas(canvas, reading, meta) {
 }
 
 function hardwareBenchSvg(reading, meta) {
-  const lamp = meta.forcedLed ? "RED_FLASH" : (reading.lamp || (reading.jobs && reading.jobs[0] && reading.jobs[0].lamp) || "GREEN");
-  const ledColor = lamp === "RED_FLASH" || lamp === "RED" ? "#ef4444" : lamp === "ORANGE" ? "#f97316" : lamp === "YELLOW" ? "#f59e0b" : "#22c55e";
-  const ledFlashCls = lamp === "RED_FLASH" ? " wk-led-flash" : "";
-  const buzzerOn = Boolean(meta.forcedBuzzer || lamp === "RED_FLASH" || (lamp === "RED" && (reading.noise_dba || 0) >= 85));
+  const powered = meta.powerOn !== false;
+  const lamp = !powered ? "OFF" : (meta.forcedLed ? "RED_FLASH" : (reading.lamp || (reading.jobs && reading.jobs[0] && reading.jobs[0].lamp) || "GREEN"));
+  const ledColor = !powered ? "#475569" : (lamp === "RED_FLASH" || lamp === "RED" ? "#ef4444" : lamp === "ORANGE" ? "#f97316" : lamp === "YELLOW" ? "#f59e0b" : "#22c55e");
+  const ledFlashCls = powered && lamp === "RED_FLASH" ? " wk-led-flash" : "";
+  const buzzerOn = Boolean(powered && (meta.forcedBuzzer || lamp === "RED_FLASH" || (lamp === "RED" && (reading.noise_dba || 0) >= 85)));
   const adc = reading.adc || { dust: 0, noise: 0, uv: 0 };
-  const wireCls = meta.streaming ? " wk-wire-flow" : "";
+  const wireCls = powered && meta.streaming ? " wk-wire-flow" : "";
 
   return `
   <svg class="wk-bench-svg" viewBox="0 0 760 296" role="img" aria-label="Interactive ESP32 Wokwi hardware twin wiring and clickable modules">
@@ -340,34 +351,34 @@ function hardwareBenchSvg(reading, meta) {
       <path d="M230 253 L286 208" stroke="#f43f5e" stroke-width="2" class="${wireCls}" fill="none"/>
     </g>
 
-    <!-- Center: Clickable ESP32 DevKitC v4 MCU (sends packet on click) -->
-    <g class="wk-node-btn" data-bench-action="send" tabindex="0" role="button" aria-label="Click ESP32 to send a telemetry packet">
-      <rect x="286" y="38" width="188" height="218" rx="16" fill="#13182e" stroke="#4656E6" stroke-width="2"/>
-      <rect x="314" y="52" width="132" height="30" rx="6" fill="#1e293b"/>
+    <!-- Center: Clickable ESP32 DevKitC v4 MCU (sends packet on click / wakes if OFF) -->
+    <g class="wk-node-btn" data-bench-action="send" tabindex="0" role="button" aria-label="Click ESP32 to send a telemetry packet or power on">
+      <rect x="286" y="38" width="188" height="218" rx="16" fill="${powered ? "#13182e" : "#1e293b"}" stroke="${powered ? "#4656E6" : "#475569"}" stroke-width="2"/>
+      <rect x="314" y="52" width="132" height="30" rx="6" fill="${powered ? "#1e293b" : "#334155"}"/>
       <text x="380" y="71" text-anchor="middle" fill="#cbd5e1" font-size="11" font-weight="700" font-family="ui-monospace, monospace">ESP32-WROOM-32</text>
       <text x="380" y="108" text-anchor="middle" fill="#e2e8f0" font-size="12.5" font-weight="700">${esc(reading.site_name || "Kandla Port")}</text>
-      <text x="380" y="140" text-anchor="middle" fill="#7dd3fc" font-size="25" font-weight="800">${Number(reading.wbgt_c).toFixed(1)}°C</text>
-      <rect x="312" y="156" width="136" height="24" rx="12" fill="rgba(70,86,230,.3)" stroke="#6F7DF8"/>
-      <text x="380" y="172" text-anchor="middle" fill="#e0e7ff" font-size="11" font-weight="700">${meta.streaming ? `LIVE 1s · Pkt #${meta.packetCount}` : `Tap MCU to Send (#${meta.packetCount})`}</text>
+      <text x="380" y="140" text-anchor="middle" fill="${powered ? "#7dd3fc" : "#94a3b8"}" font-size="25" font-weight="800">${powered ? `${Number(reading.wbgt_c).toFixed(1)}°C` : "OFF"}</text>
+      <rect x="312" y="156" width="136" height="24" rx="12" fill="${powered ? "rgba(70,86,230,.3)" : "rgba(100,116,139,.25)"}" stroke="${powered ? "#6F7DF8" : "#64748b"}"/>
+      <text x="380" y="172" text-anchor="middle" fill="#e0e7ff" font-size="11" font-weight="700">${!powered ? "Tap to Power ON" : (meta.streaming ? `LIVE 1s · Pkt #${meta.packetCount}` : `Tap MCU to Send (#${meta.packetCount})`)}</text>
       <text x="380" y="204" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-family="ui-monospace, monospace">I²C 21/22 · LED 26 · BZ 27</text>
-      <text x="380" y="226" text-anchor="middle" fill="#34d399" font-size="11" font-weight="700">${meta.remoteEnabled ? "MODE: SLIDERS [REM]" : "MODE: SENSORS [LOC]"}</text>
+      <text x="380" y="226" text-anchor="middle" fill="${powered ? "#34d399" : "#94a3b8"}" font-size="11" font-weight="700">${!powered ? "POWER: STANDBY OFF" : (meta.remoteEnabled ? "MODE: SLIDERS [REM]" : "MODE: SENSORS [LOC]")}</text>
     </g>
 
     <!-- Right column: 3 Clickable Managed Outputs -->
     <g class="wk-node-btn" data-bench-action="send" tabindex="0" role="button" aria-label="Sync OLED output frame">
-      <path d="M474 88 L530 56" stroke="#38bdf8" stroke-width="2" class="${wireCls}" fill="none"/>
+      <path d="M474 88 L530 56" stroke="${powered ? "#38bdf8" : "#475569"}" stroke-width="2" class="${wireCls}" fill="none"/>
       <rect x="530" y="20" width="216" height="70" rx="12" fill="var(--app)" stroke="var(--line-2)"/>
       <text x="544" y="42" class="wk-b-title">OLED 128×64 · I²C 0x3C</text>
-      <text x="544" y="60" class="wk-b-val">${lamp} · ${reading.jobs[0].allowed_work_pct}% Work/hr</text>
-      <text x="544" y="77" class="wk-b-sub">Synced (${meta.packetCount} packets)</text>
+      <text x="544" y="60" class="wk-b-val">${!powered ? "Sleep (Screen OFF)" : `${lamp} · ${reading.jobs[0].allowed_work_pct}% Work/hr`}</text>
+      <text x="544" y="77" class="wk-b-sub">${!powered ? "Zero draw" : `Synced (${meta.packetCount} packets)`}</text>
     </g>
 
     <g class="wk-node-btn" data-bench-action="led" tabindex="0" role="button" aria-label="Toggle Alert LED strobe test">
       <path d="M474 148 L530 148" stroke="${ledColor}" stroke-width="2.5" class="${wireCls}" fill="none"/>
-      <rect x="530" y="110" width="216" height="74" rx="12" fill="var(--app)" stroke="${lamp === "GREEN" && !meta.forcedLed ? "var(--line-2)" : ledColor}"/>
-      <circle cx="560" cy="147" r="14" fill="${ledColor}" filter="url(#wkGlow)" class="${ledFlashCls}" opacity="${lamp === "GREEN" && !meta.forcedLed ? "0.28" : "1"}"/>
+      <rect x="530" y="110" width="216" height="74" rx="12" fill="var(--app)" stroke="${!powered || (lamp === "GREEN" && !meta.forcedLed) ? "var(--line-2)" : ledColor}"/>
+      <circle cx="560" cy="147" r="14" fill="${ledColor}" filter="${powered ? "url(#wkGlow)" : "none"}" class="${ledFlashCls}" opacity="${!powered ? "0.18" : (lamp === "GREEN" && !meta.forcedLed ? "0.28" : "1")}"/>
       <text x="584" y="140" class="wk-b-title">Alert LED · GPIO 26</text>
-      <text x="584" y="158" class="wk-b-val">${lamp === "RED_FLASH" ? "160ms Strobe ON" : lamp === "GREEN" && !meta.forcedLed ? "Standby (Tap Test)" : `${lamp} Active`}</text>
+      <text x="584" y="158" class="wk-b-val">${!powered ? "Power OFF" : (lamp === "RED_FLASH" ? "160ms Strobe ON" : lamp === "GREEN" && !meta.forcedLed ? "Standby (Tap Test)" : `${lamp} Active`)}</text>
       <text x="584" y="174" class="wk-b-sub">220Ω series limiter</text>
     </g>
 
@@ -378,7 +389,7 @@ function hardwareBenchSvg(reading, meta) {
       ${buzzerOn ? `<circle cx="560" cy="237" r="18" fill="none" stroke="#f43f5e" stroke-width="1.5" class="wk-led-flash"/>` : ""}
       <circle cx="560" cy="237" r="4" fill="${buzzerOn ? "#fb7185" : "#64748b"}"/>
       <text x="584" y="229" class="wk-b-title">Piezo Buzzer · GPIO 27</text>
-      <text x="584" y="247" class="wk-b-val">${buzzerOn ? (meta.audioArmed ? "1.8 kHz Audio LIVE" : "1.8 kHz Ready (Tap)") : "Idle (Tap Test Beep)"}</text>
+      <text x="584" y="247" class="wk-b-val">${!powered ? "Muted (Power OFF)" : (buzzerOn ? (meta.audioArmed ? "1.8 kHz Audio LIVE" : "1.8 kHz Ready (Tap)") : "Idle (Tap Test Beep)")}</text>
       <text x="584" y="263" class="wk-b-sub">ESP32 v2/v3 tone safe</text>
     </g>
   </svg>`;
@@ -489,6 +500,7 @@ VIEWS.wokwi = async () => {
 
   let activeScenario = "";
   let benchViewMode = "instant";
+  let powerOn = true;
   let forcedLed = false;
   let forcedBuzzer = false;
   let streamTimer = null;
@@ -524,6 +536,7 @@ VIEWS.wokwi = async () => {
         <p class="lead">Interactive ESP32 workplace node: adjust sensors, pull live Kachchh weather, control warning LEDs/buzzers, or open Wokwi Cloud IDE.</p>
       </div>
       <div class="head-actions wk-top-actions">
+        <button type="button" class="btn btn-sm wk-power-btn on" id="wk-btn-power" aria-pressed="true"><span class="wk-pwr-dot" aria-hidden="true"></span> Node Power: ON</button>
         ${selectBox("wk-site-select", WOKWI_SITES, selectedSite, "Choose Kachchh worksite")}
         <button type="button" class="btn btn-ghost btn-sm" id="wk-btn-live-weather">${ic("sun", 14, 2)} Use Live Weather</button>
         <button type="button" class="btn btn-ink btn-sm" id="wk-btn-send">${ic("send", 14, 2)} Send Packet</button>
@@ -623,6 +636,7 @@ VIEWS.wokwi = async () => {
 
       <div id="wk-alert-strip" class="wk-alert-strip"></div>
       <div class="wk-console-grid" id="wk-console-metrics"></div>
+      <div class="wk-trend-row" id="wk-trend-row"></div>
 
       <div id="wk-panel-serial">
         <div class="wk-panel-toolbar">
@@ -724,36 +738,60 @@ VIEWS.wokwi = async () => {
     latestReading = baseEval;
 
     const mainJob = baseEval.jobs[0] || { lamp: baseEval.lamp, allowed_work_pct: 100, work: 60, rest: 0, title: "Safe" };
-    const activeLamp = forcedLed ? "RED_FLASH" : (baseEval.lamp || mainJob.lamp || "GREEN");
-    const isFlash = activeLamp === "RED_FLASH";
-    const buzzerShouldRing = Boolean(forcedBuzzer || isFlash || (activeLamp === "RED" && values.noise_dba >= 85));
+    const activeLamp = !powerOn ? "OFF" : (forcedLed ? "RED_FLASH" : (baseEval.lamp || mainJob.lamp || "GREEN"));
+    const isFlash = powerOn && activeLamp === "RED_FLASH";
+    const buzzerShouldRing = Boolean(powerOn && (forcedBuzzer || isFlash || (activeLamp === "RED" && values.noise_dba >= 85)));
     piezo.setActive(buzzerShouldRing);
 
     drawOledCanvas($("#wk-oled-canvas"), baseEval, {
+      powerOn,
       remoteEnabled,
-      streaming: Boolean(streamTimer),
+      streaming: Boolean(powerOn && streamTimer),
       forcedLed,
     });
 
-    const ledDotCls = activeLamp === "RED_FLASH" ? "flash" : activeLamp === "RED" ? "crit" : (activeLamp === "ORANGE" || activeLamp === "YELLOW") ? "warn" : "";
+    const pwrBtn = $("#wk-btn-power");
+    if (pwrBtn) {
+      pwrBtn.classList.toggle("on", powerOn);
+      pwrBtn.classList.toggle("off", !powerOn);
+      pwrBtn.setAttribute("aria-pressed", powerOn ? "true" : "false");
+      pwrBtn.innerHTML = `<span class="wk-pwr-dot" aria-hidden="true"></span> Node Power: ${powerOn ? "ON" : "OFF"}`;
+    }
+    const tp = $("#wk-transport-pill");
+    if (tp) {
+      if (!powerOn) {
+        tp.className = "pill none sm";
+        tp.innerHTML = `${ic("wifi-off", 14, 2)} Node Powered OFF (Standby)`;
+      } else if (streamTimer) {
+        tp.className = "pill clear sm";
+        tp.innerHTML = `${ic("broadcast", 14, 2)} Streaming Live (1s)`;
+      } else {
+        tp.className = "pill clear sm";
+        tp.innerHTML = `${ic("wifi", 14, 2)} Node Connected · Instant Engine (&lt; 2 ms)`;
+      }
+    }
+
+    const ledDotCls = !powerOn ? "" : (activeLamp === "RED_FLASH" ? "flash" : activeLamp === "RED" ? "crit" : (activeLamp === "ORANGE" || activeLamp === "YELLOW") ? "warn" : "");
     const indEl = $("#wk-hw-indicators");
     if (indEl) {
       indEl.innerHTML = `
-        <span class="wk-hw-chip"><span class="wk-led-dot ${ledDotCls}"></span>LED GPIO26: ${esc(activeLamp)}${forcedLed ? " (Test)" : ""}</span>
-        <span class="wk-hw-chip" style="${buzzerShouldRing ? "background:rgba(239,68,68,.24);color:#fecaca;" : ""}">${ic("volume", 13, 2)}${buzzerShouldRing ? (piezo.armed ? "Buzzer 1.8kHz ON" : "Buzzer Ready") : "Buzzer Silent"}</span>
+        <span class="wk-hw-chip"><span class="wk-led-dot ${ledDotCls}" style="${!powerOn ? "background:#64748b;box-shadow:none;" : ""}"></span>LED GPIO26: ${esc(activeLamp)}${powerOn && forcedLed ? " (Test)" : ""}</span>
+        <span class="wk-hw-chip" style="${buzzerShouldRing ? "background:rgba(239,68,68,.24);color:#fecaca;" : ""}">${ic("volume", 13, 2)}${!powerOn ? "Buzzer OFF" : (buzzerShouldRing ? (piezo.armed ? "Buzzer 1.8kHz ON" : "Buzzer Ready") : "Buzzer Silent")}</span>
         <span class="wk-hw-chip">${ic("map-pin", 13, 2)}${esc(_siteLabel(selectedSite))}</span>
       `;
     }
 
     const advEl = $("#wk-advice-strip");
     if (advEl) {
-      advEl.innerHTML = `<span><b>${esc(mainJob.title)}</b> · Heavy work ${mainJob.work}m work / ${mainJob.rest}m rest${baseEval.alerts.length ? ` · ${baseEval.alerts.map((a) => a.code).join(", ")}` : ""}</span>`;
+      advEl.innerHTML = !powerOn
+        ? `<span><b>Node in Sleep Standby</b> · Click <b>Node Power: ON</b> or tap the ESP32 chip to resume sensing &amp; transmission.</span>`
+        : `<span><b>${esc(mainJob.title)}</b> · Heavy work ${mainJob.work}m work / ${mainJob.rest}m rest${baseEval.alerts.length ? ` · ${baseEval.alerts.map((a) => a.code).join(", ")}` : ""}</span>`;
     }
 
     const shiftHost = $("#wk-shift-advice");
     if (shiftHost) {
       shiftHost.innerHTML = `
-        <div class="wk-shift-head"><span>Worker Hourly Guidance (${esc(_siteLabel(selectedSite))})</span><b>${baseEval.wbgt_c.toFixed(1)}°C WBGT</b></div>
+        <div class="wk-shift-head"><span>Worker Hourly Guidance (${esc(_siteLabel(selectedSite))})</span><b>${powerOn ? `${baseEval.wbgt_c.toFixed(1)}°C WBGT` : "Standby (OFF)"}</b></div>
         <div class="wk-shift-tiers">
           ${baseEval.jobs.map((j) => `
             <div class="wk-shift-row">
@@ -767,9 +805,11 @@ VIEWS.wokwi = async () => {
 
     const svgHost = $("#wk-instant-view");
     if (svgHost) {
+      svgHost.classList.toggle("wk-off", !powerOn);
       svgHost.innerHTML = hardwareBenchSvg(baseEval, {
+        powerOn,
         remoteEnabled,
-        streaming: Boolean(streamTimer),
+        streaming: Boolean(powerOn && streamTimer),
         forcedLed,
         forcedBuzzer,
         audioArmed: piezo.armed,
@@ -780,7 +820,9 @@ VIEWS.wokwi = async () => {
 
     const alertEl = $("#wk-alert-strip");
     if (alertEl) {
-      if (baseEval.alerts.length) {
+      if (!powerOn) {
+        alertEl.innerHTML = `<div class="wk-alert-standby">${ic("wifi-off", 16, 2)}<span>Node Power is OFF — hardware alerts &amp; telemetry transmission are paused until powered ON.</span></div>`;
+      } else if (baseEval.alerts.length) {
         alertEl.innerHTML = baseEval.alerts.map((a) => `<div class="alert">${ic(a.icon, 16, 2)}<span>${esc(a.text)}</span></div>`).join("");
       } else {
         alertEl.innerHTML = `<div class="wk-alert-clear">${ic("circle-check", 16, 2)}<span>All dust, solar UV, and noise thresholds are currently within standard limits.</span></div>`;
@@ -790,18 +832,42 @@ VIEWS.wokwi = async () => {
     const metricsHost = $("#wk-console-metrics");
     if (metricsHost) {
       metricsHost.innerHTML = `
-        <div><span>WBGT Index</span><b>${baseEval.wbgt_c.toFixed(1)} °C</b></div>
-        <div><span>Heavy Work Lamp</span><b>${esc(activeLamp)} (${mainJob.allowed_work_pct}%)</b></div>
+        <div><span>WBGT Index</span><b>${powerOn ? `${baseEval.wbgt_c.toFixed(1)} °C` : "OFF"}</b></div>
+        <div><span>Heavy Work Lamp</span><b>${powerOn ? `${esc(activeLamp)} (${mainJob.allowed_work_pct}%)` : "STANDBY"}</b></div>
         <div><span>Air / RH</span><b>${baseEval.ambient_temp_c.toFixed(1)}°C / ${baseEval.relative_humidity_pct}%</b></div>
         <div><span>Black Globe</span><b>${(baseEval.globe_temp_c ?? baseEval.ambient_temp_c).toFixed(1)} °C</b></div>
         <div><span>Dust PM10 / PM2.5</span><b>${Math.round(baseEval.pm10_0_ug_m3)} / ${Math.round(baseEval.pm2_5_ug_m3)} µg/m³</b></div>
         <div><span>UV / Noise</span><b>${baseEval.uv_index.toFixed(1)} · ${Math.round(baseEval.noise_dba)} dBA</b></div>
       `;
     }
+
+    const trendHost = $("#wk-trend-row");
+    if (trendHost && typeof spark === "function") {
+      const pts = packetHistory.slice(0, 16).reverse();
+      if (pts.length >= 2) {
+        const wVals = pts.map((p) => Number(p.wbgt_c));
+        const dVals = pts.map((p) => Number(p.pm10));
+        const labels = pts.map((p) => `${p.site} (${p.time.slice(11, 19)})`);
+        const wTone = activeLamp === "RED_FLASH" || activeLamp === "RED" ? "action" : activeLamp === "ORANGE" || activeLamp === "YELLOW" ? "due" : "clear";
+        const dTone = dVals[dVals.length - 1] > 100 ? "due" : "clear";
+        trendHost.hidden = false;
+        trendHost.innerHTML = `
+          <div class="wk-trend-card"><div><span>Session WBGT Trend</span><b>${wVals[wVals.length - 1].toFixed(1)} °C</b></div>${spark(wVals, wTone, labels, "°C")}</div>
+          <div class="wk-trend-card"><div><span>Session Dust PM10 Trend</span><b>${Math.round(dVals[dVals.length - 1])} µg/m³</b></div>${spark(dVals, dTone, labels, "µg/m³")}</div>
+        `;
+        if (typeof mountSparks === "function") mountSparks(trendHost);
+      } else {
+        trendHost.hidden = true;
+      }
+    }
   }
 
   async function syncPacket({ syncControls = false, reason = "update" } = {}) {
     if (S.page !== "wokwi") return;
+    if (!powerOn) {
+      renderHardwareNow();
+      return;
+    }
     const seq = ++packetSeq;
     const payload = {
       device_id: "wokwi-node-01",
@@ -956,8 +1022,37 @@ VIEWS.wokwi = async () => {
     syncPacket({ syncControls: true, reason: "remote-toggle" });
   });
 
+  // Power ON / OFF master toggle
+  function setNodePower(on) {
+    powerOn = Boolean(on);
+    if (!powerOn) {
+      clearTimeout(syncDebounceTimer);
+      if (streamTimer) {
+        clearInterval(streamTimer);
+        streamTimer = null;
+        const sb = $("#wk-btn-stream");
+        if (sb) sb.innerHTML = `${ic("player-play", 14, 2)} Live Stream (1s)`;
+      }
+      forcedLed = false;
+      forcedBuzzer = false;
+      const ledBtn = $("#wk-btn-test-led");
+      if (ledBtn) { ledBtn.classList.remove("btn-ink"); ledBtn.classList.add("btn-ghost"); }
+      piezo.setActive(false);
+      pushLog("ESP32 Node powered OFF (standby sleep mode)", "info");
+      toast("Wokwi node powered OFF");
+      renderHardwareNow();
+    } else {
+      pushLog(`ESP32 Node powered ON (${_siteLabel(selectedSite)})`, "ok");
+      toast("Wokwi node powered ON");
+      renderHardwareNow();
+      syncPacket({ syncControls: true, reason: "power-on" });
+    }
+  }
+  $("#wk-btn-power")?.addEventListener("click", () => setNodePower(!powerOn));
+
   // Output Manager actions
   $("#wk-btn-test-led").addEventListener("click", () => {
+    if (!powerOn) setNodePower(true);
     forcedLed = !forcedLed;
     $("#wk-btn-test-led").classList.toggle("btn-ink", forcedLed);
     $("#wk-btn-test-led").classList.toggle("btn-ghost", !forcedLed);
@@ -966,6 +1061,7 @@ VIEWS.wokwi = async () => {
   });
 
   $("#wk-btn-arm-audio").addEventListener("click", () => {
+    if (!powerOn) setNodePower(true);
     piezo.arm(!piezo.armed);
     $("#wk-btn-arm-audio").innerHTML = `${ic("volume", 14, 2)} Sound: ${piezo.armed ? "1.8 kHz Live" : "Muted"}`;
     $("#wk-btn-arm-audio").classList.toggle("btn-ink", piezo.armed);
@@ -975,6 +1071,7 @@ VIEWS.wokwi = async () => {
   });
 
   $("#wk-btn-beep").addEventListener("click", () => {
+    if (!powerOn) setNodePower(true);
     forcedBuzzer = true;
     piezo.beepOnce(280);
     renderHardwareNow();
@@ -993,6 +1090,7 @@ VIEWS.wokwi = async () => {
     $("#wk-btn-test-led").classList.remove("btn-ink");
     $("#wk-btn-test-led").classList.add("btn-ghost");
     applyValuesToDom();
+    if (!powerOn) { setNodePower(true); return; }
     renderHardwareNow();
     pushLog("Reset node to safe baseline & auto actuator control", "info");
     syncPacket({ syncControls: true, reason: "reset-safe" });
@@ -1038,25 +1136,27 @@ VIEWS.wokwi = async () => {
   });
 
   // Send single packet & Fast 1s Auto Stream
-  $("#wk-btn-send").addEventListener("click", () => syncPacket({ syncControls: false, reason: "manual-send" }));
+  $("#wk-btn-send").addEventListener("click", () => {
+    if (!powerOn) { setNodePower(true); return; }
+    syncPacket({ syncControls: false, reason: "manual-send" });
+  });
   $("#wk-btn-stream").addEventListener("click", () => {
-    const tp = $("#wk-transport-pill");
+    if (!powerOn && !streamTimer) setNodePower(true);
     if (streamTimer) {
       clearInterval(streamTimer);
       streamTimer = null;
       $("#wk-btn-stream").innerHTML = `${ic("player-play", 14, 2)} Live Stream (1s)`;
-      if (tp) { tp.className = "pill clear sm"; tp.innerHTML = `${ic("wifi", 14, 2)} Node Connected · Instant Engine (&lt; 2 ms)`; }
       pushLog("Live 1s stream stopped", "info");
       renderHardwareNow();
       toast("Wokwi stream stopped.");
       return;
     }
     $("#wk-btn-stream").innerHTML = `${ic("player-stop", 14, 2)} Stop Stream`;
-    if (tp) { tp.className = "pill clear sm"; tp.innerHTML = `${ic("broadcast", 14, 2)} Streaming Live (1s)`; }
+    renderHardwareNow();
     pushLog("Fast 1,000 ms live sensor stream started", "ok");
     syncPacket({ syncControls: false, reason: "stream-tick" });
     streamTimer = setInterval(() => {
-      if (S.page !== "wokwi") { clearInterval(streamTimer); streamTimer = null; return; }
+      if (S.page !== "wokwi" || !powerOn) { clearInterval(streamTimer); streamTimer = null; return; }
       if (!remoteEnabled) {
         values.ambient_temp_c = Math.round(Math.max(22, Math.min(48, values.ambient_temp_c + (Math.random() - 0.5) * 0.4)) * 10) / 10;
         values.pm10_0_ug_m3 = Math.round(Math.max(20, Math.min(480, values.pm10_0_ug_m3 + (Math.random() - 0.5) * 6)));

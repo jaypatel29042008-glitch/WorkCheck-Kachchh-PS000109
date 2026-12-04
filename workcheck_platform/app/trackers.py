@@ -231,8 +231,10 @@ def report_incident(payload: Incident, user=Depends(current_user)):
         if worker_id and not worker_belongs(worker_id, org["id"], con):
             raise HTTPException(400, "That worker is not in your organisation.")
         site = None
-        if payload.site_id:
+        if payload.site_id is not None:
             site = con.execute("SELECT name FROM sites WHERE id = ? AND org_id = ?", (payload.site_id, org["id"])).fetchone()
+            if site is None:
+                raise HTTPException(400, "That site is not in your organisation.")
         cur = con.execute("INSERT INTO incidents (at, org_id, site_id, site_name, worker_id, kind, severity, what, action, reported_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
                           (now().isoformat(), org["id"], payload.site_id, site["name"] if site else None, worker_id, payload.kind, payload.severity, payload.what.strip(), payload.action.strip(), user["id"]))
         log_action(con, user["id"], f"incident:{payload.kind}", worker_id)
@@ -382,7 +384,7 @@ def training(user=Depends(require("supervisor", "clinician"))):
         missing = []
         for w in workers:
             r = latest.get((w["id"], key))
-            if r is None:
+            if r is None or not r["valid_until"]:
                 missing.append(w)
                 continue
             days = (date.fromisoformat(r["valid_until"]) - t).days
@@ -523,7 +525,7 @@ def dashboard(user=Depends(require("supervisor", "clinician", "ddo"))):
         med = medical_status(list(by_id), con)
         tr = con.execute("SELECT worker_id, course, MAX(valid_until) valid_until FROM trainings WHERE org_id = ? GROUP BY worker_id, course", (org["id"],)).fetchall()
         site_state = site_check_state(org["id"], con)
-        unreviewed = con.execute("SELECT COUNT(*) FROM symptom_reports WHERE reviewed_at IS NULL AND worker_id IN (%s)" % ",".join("?" * len(by_id)), list(by_id)).fetchone()[0] if by_id else 0
+        unreviewed = con.execute("SELECT COUNT(*) FROM symptom_reports WHERE reviewed_at IS NULL AND org_id = ? AND worker_id IN (%s)" % ",".join("?" * len(by_id)), (org["id"], *list(by_id))).fetchone()[0] if by_id else 0
     staff = user["role"] in ("supervisor", "clinician")
     rows_today = {l["worker_id"]: l for l in logs}
     feelings = Counter(l["feeling"] for l in logs)
@@ -549,6 +551,8 @@ def dashboard(user=Depends(require("supervisor", "clinician", "ddo"))):
     tr_expired = tr_soon = 0
     tr_names = []
     for r in tr:
+        if not r["valid_until"]:
+            continue
         days = (date.fromisoformat(r["valid_until"]) - td).days
         if days < 0:
             tr_expired += 1; tr_names.append((by_id.get(r["worker_id"], {}).get("name", "?"), r["course"]))

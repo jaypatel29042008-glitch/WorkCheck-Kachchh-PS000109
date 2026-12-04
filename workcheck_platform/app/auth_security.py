@@ -514,28 +514,37 @@ class GoogleSignInPayload(BaseModel):
     demo_email: Optional[str] = None
 
 
+class FirebaseVerifyEmailPayload(BaseModel):
+    firebase_id_token: str = Field(min_length=20, max_length=8192)
+
+
+def _lookup_firebase_user(firebase_id_token: str, fb_key: str) -> dict:
+    """Validate a Firebase ID token against Identity Toolkit and return its user record."""
+    try:
+        res = httpx.post(
+            f"https://identitytoolkit.googleapis.com/v1/accounts:lookup?key={quote(fb_key)}",
+            json={"idToken": firebase_id_token},
+            timeout=8.0,
+        )
+        res.raise_for_status()
+        users = res.json().get("users") or []
+        if not users or not users[0].get("emailVerified") or not users[0].get("email"):
+            raise HTTPException(401, "Firebase email verification token is invalid or unverified.")
+        return users[0]
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(401, "Invalid Firebase sign-in token.") from exc
+
+
 def _verify_google_or_firebase_identity(payload: GoogleSignInPayload) -> tuple[str, str, str]:
     """Verify Google GIS or Firebase ID token upstream; allow demo sandbox picker only when DEMO is active."""
     fb_key = os.environ.get("WC_FIREBASE_WEB_API_KEY", "").strip()
     google_cid = os.environ.get("WC_GOOGLE_CLIENT_ID", "").strip()
 
     if payload.firebase_id_token and fb_key:
-        try:
-            res = httpx.post(
-                f"https://identitytoolkit.googleapis.com/v1/accounts:lookup?key={quote(fb_key)}",
-                json={"idToken": payload.firebase_id_token},
-                timeout=8.0,
-            )
-            res.raise_for_status()
-            users = res.json().get("users") or []
-            if not users or not users[0].get("emailVerified"):
-                raise HTTPException(401, "Firebase Google account email could not be verified.")
-            u = users[0]
-            return u["email"].lower(), u.get("displayName") or u["email"].split("@")[0], f"fb:{u['localId']}"
-        except HTTPException:
-            raise
-        except Exception as exc:
-            raise HTTPException(401, "Invalid Firebase sign-in token.") from exc
+        u = _lookup_firebase_user(payload.firebase_id_token, fb_key)
+        return u["email"].lower(), u.get("displayName") or u["email"].split("@")[0], f"fb:{u['localId']}"
 
     if payload.id_token and google_cid:
         try:
@@ -689,6 +698,26 @@ def confirm_email_verification(payload: ChallengeVerifyPayload, user=Depends(cur
         else:
             con.execute("UPDATE users SET email_verified = 1 WHERE id = ?", (user["id"],))
         log_action(con, user["id"], "email_verified")
+        fresh = dict(con.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone())
+        return {"ok": True, "user": public_user(fresh, con)}
+
+
+@router.post("/firebase-verify-email")
+def confirm_firebase_email_verification(payload: FirebaseVerifyEmailPayload, user=Depends(current_user)):
+    fb_key = os.environ.get("WC_FIREBASE_WEB_API_KEY", "").strip()
+    if not fb_key:
+        raise HTTPException(503, "Firebase email verification is not configured on this server.")
+    fb_user = _lookup_firebase_user(payload.firebase_id_token, fb_key)
+    verified_email = normalise_identity(fb_user["email"])
+    with db() as con:
+        conflict = con.execute("SELECT id FROM users WHERE email = ? AND id != ?", (verified_email, user["id"])).fetchone()
+        if conflict is not None:
+            raise HTTPException(409, "That email is already linked to another account.")
+        if verified_email != user["email"]:
+            con.execute("UPDATE users SET email = ?, email_verified = 1 WHERE id = ?", (verified_email, user["id"]))
+        else:
+            con.execute("UPDATE users SET email_verified = 1 WHERE id = ?", (user["id"],))
+        log_action(con, user["id"], "firebase_email_verified")
         fresh = dict(con.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone())
         return {"ok": True, "user": public_user(fresh, con)}
 
