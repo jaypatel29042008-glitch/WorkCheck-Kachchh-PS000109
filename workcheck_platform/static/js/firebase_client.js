@@ -174,10 +174,11 @@
       return { ok: false, skipped: true };
     }
     const { auth } = ensureAuth();
+    const actionSettings = { url: `${window.location.origin}${window.location.pathname}`, handleCodeInApp: false };
     try {
       const cred = await auth.createUserWithEmailAndPassword(clean, password);
       if (cred && cred.user && !cred.user.emailVerified) {
-        await cred.user.sendEmailVerification();
+        await cred.user.sendEmailVerification(actionSettings);
       }
       return { ok: true, sent: true, email: clean };
     } catch (err) {
@@ -186,7 +187,7 @@
         try {
           const cred2 = await auth.signInWithEmailAndPassword(clean, password);
           if (cred2 && cred2.user && !cred2.user.emailVerified) {
-            await cred2.user.sendEmailVerification();
+            await cred2.user.sendEmailVerification(actionSettings);
             return { ok: true, sent: true, email: clean };
           }
           return { ok: true, sent: false, email: clean };
@@ -204,13 +205,28 @@
       throw new Error("Enter a valid email address.");
     }
     const { auth } = ensureAuth();
+    const actionSettings = { url: `${window.location.origin}${window.location.pathname}`, handleCodeInApp: false };
     if (auth.currentUser && auth.currentUser.email && auth.currentUser.email.toLowerCase() === clean && !auth.currentUser.emailVerified) {
-      await auth.currentUser.sendEmailVerification();
+      await auth.currentUser.sendEmailVerification(actionSettings);
       return { ok: true, mode: "verify_email", email: clean };
     }
     try { localStorage.setItem("wc_fb_verify_mode", "verify_email"); } catch { /* ignore */ }
     await sendEmailSignInLink(clean);
     return { ok: true, mode: "verify_link", email: clean };
+  }
+
+  async function checkCurrentUserVerified() {
+    if (!isConfigured() || !window.firebase || typeof window.firebase.auth !== "function") return null;
+    try {
+      const { auth } = ensureAuth();
+      if (!auth.currentUser) return null;
+      await auth.currentUser.reload();
+      if (!auth.currentUser.emailVerified) return null;
+      const idToken = await auth.currentUser.getIdToken(true);
+      return { idToken, email: auth.currentUser.email || "", emailVerified: true };
+    } catch {
+      return null;
+    }
   }
 
   window.WC_FIREBASE = {
@@ -225,5 +241,6 @@
     sendPasswordResetOrSignInLink,
     registerAndVerifyEmail,
     sendSecurityVerificationEmail,
+    checkCurrentUserVerified,
   };
 })();

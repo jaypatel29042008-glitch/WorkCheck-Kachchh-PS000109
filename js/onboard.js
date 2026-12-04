@@ -50,7 +50,7 @@ async function renderSetup() {
       <p class="fine">We use this to show the heat and dust estimate for your area.</p>`,
     () => `<h2>Create your account</h2><p class="sub">You will be the supervisor for ${esc(v.org_name)}.</p>
       <label class="field"><span>Your name</span><span class="input">${ic("user-check", 18)}<input id="ob-name" value="${esc(v.admin_name)}" placeholder="Your full name" required maxlength="60" autocomplete="name"></span></label>
-      <label class="field"><span>Email or mobile number</span><span class="input">${ic("mail", 18)}<input id="ob-email" value="${esc(v.email)}" placeholder="you@example.com or 98765 43210" required maxlength="120" autocomplete="username"></span></label>
+      <label class="field"><span>Email address</span><span class="input">${ic("mail", 18)}<input id="ob-email" type="email" value="${esc(v.email)}" placeholder="you@example.com" required maxlength="120" autocomplete="username"></span></label>
       ${pwField()}`,
   ];
   const keep = () => {
@@ -74,7 +74,7 @@ async function renderSetup() {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       keep();
-      const need = [[v.org_name.length >= 2, "Enter the name of your company or site owner."], [v.site_name.length >= 2, "Enter a name for the site."], [v.admin_name.length >= 2 && v.email.length >= 3, "Enter your name and an email or mobile number."]][step];
+      const need = [[v.org_name.length >= 2, "Enter the name of your company or site owner."], [v.site_name.length >= 2, "Enter a name for the site."], [v.admin_name.length >= 2 && v.email.includes("@"), "Enter your name and a valid email address."]][step];
       if (!need[0]) return formError(form, new Error(need[1]));
       if (step < 2) { step += 1; return draw(); }
       const btn = $("#ob-next");
@@ -98,7 +98,7 @@ async function renderSetup() {
             fbSent = Boolean(rFb && rFb.sent);
           } catch { /* non-blocking if rate limited */ }
         }
-        toast(fbSent ? `Workplace created! Verification email sent to ${v.email}.` : "Workplace created! Verify email/phone & enable 2FA from Security Hub anytime.", "good");
+        toast(fbSent ? `Workplace created! Verification email sent to ${v.email}.` : "Workplace created! Verify your email & enable 2FA from Security Hub anytime.", "good");
         $("#app").innerHTML = "";
         location.hash = "#/team";
       } catch (err) { formError(form, err); btn.disabled = false; }
@@ -117,7 +117,7 @@ async function renderJoin(code) {
       ? `<form id="ob-form" novalidate><h2>Join ${esc(invite.org)}</h2>
           <div class="ob-invite">${ic("circle-check", 18, 2)}<div><b>${esc(invite.role_name)}${invite.job ? `, ${esc(invite.job)}` : ""}</b><small>${invite.site ? `${esc(invite.site)} · ` : ""}${esc(invite.kind)}</small></div></div>
           <label class="field"><span>Your name</span><span class="input">${ic("user-check", 18)}<input id="ob-name" placeholder="Your full name" required maxlength="60" autocomplete="name"></span></label>
-          <label class="field"><span>Mobile number or email</span><span class="input">${ic("phone", 18)}<input id="ob-email" placeholder="98765 43210" required maxlength="120" autocomplete="username"></span></label>
+          <label class="field"><span>Email address</span><span class="input">${ic("mail", 18)}<input id="ob-email" type="email" placeholder="you@example.com" required maxlength="120" autocomplete="username"></span></label>
           ${invite.role === "worker" ? `<label class="field"><span>Age (optional)</span><span class="input"><input id="ob-age" type="number" inputmode="numeric" min="16" max="80" placeholder="34"></span></label>` : ""}
           ${pwField()}
           <p class="form-error" role="alert" hidden></p>
@@ -160,7 +160,7 @@ async function renderJoin(code) {
               fbSent = Boolean(rFb && rFb.sent);
             } catch { /* non-blocking */ }
           }
-          toast(fbSent ? `Joined workplace! Verification email sent to ${identVal}.` : "Joined workplace! Verify your mobile/email & turn on 2FA in Security Hub.", "good");
+          toast(fbSent ? `Joined workplace! Verification email sent to ${identVal}.` : "Joined workplace! Verify your email & turn on 2FA in Security Hub.", "good");
           $("#app").innerHTML = "";
           location.hash = `#/${NAV[S.user.role][0][0]}`;
         } catch (err) { formError(form, err.status === 422 ? new Error("Check your name, number and password, then try again.") : err); btn.disabled = false; }

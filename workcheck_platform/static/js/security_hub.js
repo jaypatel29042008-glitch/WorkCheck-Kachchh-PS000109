@@ -25,26 +25,7 @@ const APPS_SCRIPT_SNIPPET = `function doPost(e) {
       if (ch === "email") {
         GmailApp.sendEmail(tgt, "WorkCheck Kachchh OTP Code", "Your 6-digit verification code is: " + code + "\\n\\nValid for 10 minutes. Do not share it.");
       } else {
-        var toE164 = "+91" + tgt;
-        var msg = "WorkCheck Kachchh OTP: " + code + " (valid 10 min). Never share this code.";
-        var tbKey = String(props.getProperty("TEXTBEE_API_KEY") || "").trim();
-        var tbDev = String(props.getProperty("TEXTBEE_DEVICE_ID") || "").trim();
-        var hsKey = String(props.getProperty("HTTPSMS_API_KEY") || "").trim();
-        var hsFromRaw = String(props.getProperty("HTTPSMS_FROM") || "").trim();
-        var hook = String(props.getProperty("SMS_WEBHOOK_URL") || "").trim();
-        var smsResp = null;
-        if (tbKey && tbDev) {
-          smsResp = UrlFetchApp.fetch("https://api.textbee.dev/api/v1/gateway/send-sms", { method: "post", contentType: "application/json", headers: { "x-api-key": tbKey }, payload: JSON.stringify({ deviceId: tbDev, recipients: [toE164], message: msg }), muteHttpExceptions: true });
-        } else if (hsKey && hsFromRaw) {
-          var hsDig = hsFromRaw.replace(/\\D/g, "");
-          var hsFrom = hsFromRaw.indexOf("+") === 0 ? hsFromRaw : (hsDig.length === 12 && hsDig.indexOf("91") === 0 ? "+" + hsDig : "+91" + hsDig.slice(-10));
-          smsResp = UrlFetchApp.fetch("https://api.httpsms.com/v1/messages/send", { method: "post", contentType: "application/json", headers: { "x-api-key": hsKey, Accept: "application/json" }, payload: JSON.stringify({ from: hsFrom, to: toE164, content: msg }), muteHttpExceptions: true });
-        } else if (hook) {
-          smsResp = UrlFetchApp.fetch(hook, { method: "post", contentType: "application/json", payload: JSON.stringify({ to: toE164, phone: tgt, code: code, message: msg }), muteHttpExceptions: true });
-        } else {
-          return out({ ok: false, status: 503, error: "Add TEXTBEE_API_KEY + TEXTBEE_DEVICE_ID (or HTTPSMS_API_KEY + HTTPSMS_FROM) in Script Properties." });
-        }
-        if (smsResp.getResponseCode() < 200 || smsResp.getResponseCode() >= 300) return out({ ok: false, status: 502, error: "SMS gateway HTTP " + smsResp.getResponseCode() });
+        return out({ ok: false, status: 503, error: "SMS OTP delivery is disabled; use Email Verification instead." });
       }
       return out({ ok: true, challenge_id: cid, channel: ch, expires_in_seconds: 600 });
     }
@@ -64,16 +45,15 @@ const APPS_SCRIPT_SNIPPET = `function doPost(e) {
 
 function otpStatusBanner(res, label = "Verification code sent") {
   if (!res || !res.challenge_id) return "";
-  const isSms = res.channel === "sms";
-  const tgt = res.masked_target || (isSms ? "your mobile" : "your email");
+  const tgt = res.masked_target || "your email";
   const isSbx = res.delivery_channel === "sandbox_inbox" || res.delivery_channel === "demo_preview";
   return `<div class="otp-status-banner" role="status">
-    <span class="round sm bg-green t-green">${ic(isSms ? "phone" : "mail", 16, 2)}</span>
+    <span class="round sm bg-green t-green">${ic("mail", 16, 2)}</span>
     <div>
-      <b>${esc(isSbx ? `${label} (Sandbox preview)` : `${label} via ${isSms ? "SMS" : "Email"}`)}</b>
+      <b>${esc(isSbx ? `${label} (Sandbox preview)` : `${label} via Email`)}</b>
       <small>${isSbx
-        ? `Preview code for <b>${esc(tgt)}</b> opened at bottom-right. <button type="button" class="link-inline" data-open-gw="1">Connect real ${isSms ? "Textbee SIM SMS" : "Gmail OTP"} &rarr;</button>`
-        : `Sent to <b>${esc(tgt)}</b>. Check your ${isSms ? "SMS messages" : "inbox or spam folder"}. Never share your code.`}</small>
+        ? `Preview code for <b>${esc(tgt)}</b> opened at bottom-right. <button type="button" class="link-inline" data-open-gw="1">Connect Gmail OTP Relay &rarr;</button>`
+        : `Sent to <b>${esc(tgt)}</b>. Check your inbox or spam folder. Never share your code.`}</small>
     </div>
   </div>`;
 }
@@ -143,17 +123,17 @@ function openGatewayModal(onSaved) {
   const cur = { ...(window.WORKCHECK_GATEWAY_CONFIG || {}), ...stored };
   let tab = cur.emailjsPublicKey && !cur.appsScriptUrl ? "emailjs" : "apps";
 
-  const m = openModal(`<div class="sec-modal"></div>`, "Connect Live Email & SMS OTP");
+  const m = openModal(`<div class="sec-modal"></div>`, "Connect Live Email OTP");
   const drawGw = () => {
     m.el.innerHTML = `<button class="icon-btn dialog-x" type="button" aria-label="Close">${ic("x")}</button>
       <div style="padding-right:42px;margin-bottom:10px">
-        <h2 style="margin-bottom:3px">Connect Real Email &amp; SMS OTP</h2>
-        <p class="sub">Static GitHub Pages uses your connected free delivery gateway so real 6-digit OTPs arrive in your inbox or phone without exposing codes on screen.</p>
+        <h2 style="margin-bottom:3px">Connect Real Email OTP</h2>
+        <p class="sub">Static GitHub Pages uses Firebase Email Verification out of the box, or optionally connects your free Gmail Apps Script / EmailJS relay for 6-digit OTPs.</p>
       </div>
       <div class="seg sec-tabs" role="tablist">
         <button type="button" data-gw-tab="apps" class="${tab === "apps" ? "on" : ""}">Gmail Apps Script (Free)</button>
         <button type="button" data-gw-tab="emailjs" class="${tab === "emailjs" ? "on" : ""}">EmailJS</button>
-        <button type="button" data-gw-tab="sms" class="${tab === "sms" ? "on" : ""}">SMS / Backend URL</button>
+        <button type="button" data-gw-tab="backend" class="${tab === "backend" ? "on" : ""}">FastAPI Server URL</button>
       </div>
       <form id="gw-form" class="sec-stack" novalidate>
         ${tab === "apps" ? `
@@ -162,7 +142,7 @@ function openGatewayModal(onSaved) {
             <ol style="margin:6px 0 8px 18px;font-size:12.5px;color:var(--ink-2);line-height:1.5">
               <li>Open <a href="https://script.google.com/" target="_blank" rel="noopener">script.google.com</a> &rarr; <b>New Project</b> and paste the script below.</li>
               <li>Click <b>Deploy &rarr; New deployment &rarr; Web app</b> &bull; Execute as: <b>Me</b> &bull; Who has access: <b>Anyone</b>.</li>
-              <li>Paste the Web App <code>/exec</code> URL below. OTPs are generated, emailed from Gmail, and verified directly on Google servers.</li>
+              <li>Paste the Web App <code>/exec</code> URL below. 6-digit OTPs are emailed via Gmail directly from Google servers.</li>
             </ol>
             <div style="display:flex;gap:8px;margin-bottom:8px">
               <button type="button" class="btn btn-ghost btn-sm" id="gw-copy-gs">${ic("copy", 14, 2)} Copy Apps Script (Code.gs)</button>
@@ -170,7 +150,6 @@ function openGatewayModal(onSaved) {
             <label class="field" style="margin-bottom:8px"><span>Google Apps Script Web App URL</span>
               <input id="gw-apps-url" type="url" value="${esc(cur.appsScriptUrl || "")}" placeholder="https://script.google.com/macros/s/.../exec">
             </label>
-            <label class="sec-check"><input type="checkbox" id="gw-apps-sms"${cur.appsScriptSmsEnabled ? " checked" : ""}><span>Also forward real +91 SMS OTP via Apps Script (add <code>TEXTBEE_API_KEY</code> + <code>TEXTBEE_DEVICE_ID</code> in Script Properties)</span></label>
           </div>
         ` : tab === "emailjs" ? `
           <div class="sec-box">
@@ -184,11 +163,10 @@ function openGatewayModal(onSaved) {
           </div>
         ` : `
           <div class="sec-box">
-            <b>SMS Gateway Webhook &amp; Live FastAPI Backend</b>
-            <p class="sub" style="margin:4px 0 8px">Connect a CORS-enabled Cloudflare Worker (<code>*.workers.dev</code>) wrapping Fast2SMS / MSG91 / Twilio, or point to your deployed FastAPI HTTPS server.</p>
+            <b>Optional Live FastAPI Backend</b>
+            <p class="sub" style="margin:4px 0 8px">Point to your deployed WorkCheck FastAPI HTTPS server for SMTP / Resend email OTP delivery.</p>
             <div class="sec-stack">
-              <input id="gw-sms-url" type="url" value="${esc(cur.smsWebhookUrl || "")}" placeholder="SMS Webhook URL (https://your-sms-relay.workers.dev)">
-              <input id="gw-api-base" type="url" value="${esc(cur.apiBase || "")}" placeholder="Optional FastAPI Server URL (https://api.yourdomain.com)">
+              <input id="gw-api-base" type="url" value="${esc(cur.apiBase || "")}" placeholder="FastAPI Server URL (https://api.yourdomain.com)">
             </div>
           </div>
         `}
@@ -202,11 +180,9 @@ function openGatewayModal(onSaved) {
     $(".dialog-x", m.el).addEventListener("click", m.close);
     $$("[data-gw-tab]", m.el).forEach((b) => b.addEventListener("click", () => {
       if ($("#gw-apps-url", m.el)) cur.appsScriptUrl = $("#gw-apps-url", m.el).value.trim();
-      if ($("#gw-apps-sms", m.el)) cur.appsScriptSmsEnabled = $("#gw-apps-sms", m.el).checked;
       if ($("#gw-ejs-svc", m.el)) cur.emailjsServiceId = $("#gw-ejs-svc", m.el).value.trim();
       if ($("#gw-ejs-tpl", m.el)) cur.emailjsTemplateId = $("#gw-ejs-tpl", m.el).value.trim();
       if ($("#gw-ejs-pub", m.el)) cur.emailjsPublicKey = $("#gw-ejs-pub", m.el).value.trim();
-      if ($("#gw-sms-url", m.el)) cur.smsWebhookUrl = $("#gw-sms-url", m.el).value.trim();
       if ($("#gw-api-base", m.el)) cur.apiBase = $("#gw-api-base", m.el).value.trim();
       tab = b.dataset.gwTab;
       drawGw();
@@ -225,17 +201,17 @@ function openGatewayModal(onSaved) {
     $("#gw-form", m.el).addEventListener("submit", (e) => {
       e.preventDefault();
       if ($("#gw-apps-url", m.el)) cur.appsScriptUrl = $("#gw-apps-url", m.el).value.trim();
-      if ($("#gw-apps-sms", m.el)) cur.appsScriptSmsEnabled = $("#gw-apps-sms", m.el).checked;
       if ($("#gw-ejs-svc", m.el)) cur.emailjsServiceId = $("#gw-ejs-svc", m.el).value.trim();
       if ($("#gw-ejs-tpl", m.el)) cur.emailjsTemplateId = $("#gw-ejs-tpl", m.el).value.trim();
       if ($("#gw-ejs-pub", m.el)) cur.emailjsPublicKey = $("#gw-ejs-pub", m.el).value.trim();
-      if ($("#gw-sms-url", m.el)) cur.smsWebhookUrl = $("#gw-sms-url", m.el).value.trim();
       if ($("#gw-api-base", m.el)) cur.apiBase = $("#gw-api-base", m.el).value.trim();
+      cur.appsScriptSmsEnabled = false;
+      cur.smsWebhookUrl = "";
 
-      const badUrl = [cur.appsScriptUrl, cur.smsWebhookUrl, cur.apiBase].some((u) => u && !u.startsWith("https://"));
+      const badUrl = [cur.appsScriptUrl, cur.apiBase].some((u) => u && !u.startsWith("https://"));
       if (badUrl) {
         const err = $("#gw-err", m.el);
-        err.textContent = "All gateway / webhook URLs must start with https://";
+        err.textContent = "All gateway URLs must start with https://";
         err.hidden = false;
         return;
       }
@@ -248,7 +224,7 @@ function openGatewayModal(onSaved) {
       }
       cur.v = 2;
       localStorage.setItem("wc_gateway_config", JSON.stringify(cur));
-      toast("Live Email / SMS OTP gateway saved cleanly!", "good");
+      toast("Live Email OTP gateway saved cleanly!", "good");
       m.close();
       if (onSaved) onSaved();
     });
@@ -271,10 +247,24 @@ async function openSecurityModal(initialTab = "methods") {
   let activeTab = initialTab;
   let emailChallenge = null;
   let fbEmailNotice = null;
-  let phoneChallenge = null;
   let mfaSetupChallenge = null;
   let totpSetup = null;
   let freshBackupCodes = null;
+
+  if (data.user && !data.user.email_verified && window.WC_FIREBASE && typeof WC_FIREBASE.checkCurrentUserVerified === "function") {
+    WC_FIREBASE.checkCurrentUserVerified().then(async (synced) => {
+      if (!synced || !synced.idToken) return;
+      const r = await api("/api/auth/firebase-verify-email", { method: "POST", body: { firebase_id_token: synced.idToken } }).catch(() => null);
+      if (r && r.user) {
+        S.user = r.user;
+        data.user = r.user;
+        fbEmailNotice = null;
+        if ($(".side")) renderShell();
+        if (host && host.el && host.el.isConnected) draw();
+        toast("Email verified cleanly!", "good");
+      }
+    }).catch(() => { });
+  }
 
   const draw = () => {
     const u = data.user || S.user;
@@ -292,7 +282,7 @@ async function openSecurityModal(initialTab = "methods") {
         </span>
       </div>
       <div class="seg sec-tabs" role="tablist" id="sec-tabs">
-        <button type="button" data-sec-tab="methods" class="${activeTab === "methods" ? "on" : ""}">Email &amp; Phone</button>
+        <button type="button" data-sec-tab="methods" class="${activeTab === "methods" ? "on" : ""}">Email &amp; Google</button>
         <button type="button" data-sec-tab="mfa" class="${activeTab === "mfa" ? "on" : ""}">2-Step (2FA)</button>
         <button type="button" data-sec-tab="activity" class="${activeTab === "activity" ? "on" : ""}">Sessions</button>
         <button type="button" data-sec-tab="cloud" class="${activeTab === "cloud" ? "on" : ""}">Cloud &amp; DNS</button>
@@ -315,7 +305,7 @@ async function openSecurityModal(initialTab = "methods") {
               <span class="round sm bg-green t-green">${ic("mail", 16, 2)}</span>
               <div>
                 <b>Verification email sent via Firebase</b>
-                <small>Sent to <b>${esc(fbEmailNotice)}</b>. Open your Gmail inbox (check Spam/Promotions too) and click the verification link.</small>
+                <small>Sent to <b>${esc(fbEmailNotice)}</b> from <code>noreply@wc-kachchh-26jp.firebaseapp.com</code>. Check Gmail Inbox, Updates, or Spam and click the verification link.</small>
               </div>
             </div>` : ""}
             ${emailChallenge ? `<div class="sec-verify-area">
@@ -323,24 +313,6 @@ async function openSecurityModal(initialTab = "methods") {
               <div class="sec-inline-row">
                 <input type="text" id="sec-email-code" placeholder="Enter 6-digit code from email" maxlength="8" inputmode="numeric" aria-label="Email verification code">
                 <button type="button" class="btn btn-ink btn-sm" id="sec-confirm-email">Verify Email</button>
-              </div>
-            </div>` : ""}
-          </div>
-
-          <div class="sec-box">
-            <div class="sec-box-head">
-              <b>${ic("phone", 16, 2)} Mobile Number (SMS OTP)</b>
-              <span class="pill ${u.phone_verified ? "clear" : "none"} sm">${u.phone_verified ? "Verified" : (u.phone ? "Unverified" : "Not linked")}</span>
-            </div>
-            <div class="sec-inline-row">
-              <input type="tel" id="sec-phone-inp" value="${esc(u.phone || "")}" placeholder="10-digit mobile (e.g. 9876543210)" maxlength="15" inputmode="tel" aria-label="Mobile number">
-              <button type="button" class="btn btn-ink btn-sm" id="sec-send-phone">${phoneChallenge ? "Resend OTP" : "Send OTP"}</button>
-            </div>
-            ${phoneChallenge ? `<div class="sec-verify-area">
-              ${otpStatusBanner(phoneChallenge, "SMS verification code sent")}
-              <div class="sec-inline-row">
-                <input type="text" id="sec-phone-code" placeholder="Enter 6-digit SMS OTP" maxlength="8" inputmode="numeric" aria-label="SMS verification code">
-                <button type="button" class="btn btn-ink btn-sm" id="sec-confirm-phone">Verify Phone</button>
               </div>
             </div>` : ""}
           </div>
@@ -402,11 +374,10 @@ async function openSecurityModal(initialTab = "methods") {
             </div>
 
             <div class="sec-box">
-              <div class="sec-box-head"><b>${ic("send", 16, 2)} Option 2: Email or SMS 2-Step OTP</b></div>
+              <div class="sec-box-head"><b>${ic("send", 16, 2)} Option 2: Email 2-Step OTP</b></div>
               <p class="sub" style="margin:6px 0 10px;">Receive a one-time 6-digit verification code on sign-in.</p>
               <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-                <button type="button" class="btn btn-ghost btn-sm" id="sec-start-mfa-email">${ic("mail", 14, 2)} Use Email 2FA</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="sec-start-mfa-sms">${ic("phone", 14, 2)} Use SMS 2FA</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="sec-start-mfa-email">${ic("mail", 14, 2)} Enable Email 2FA</button>
               </div>
               ${mfaSetupChallenge ? `<div class="sec-verify-area">
                 ${otpStatusBanner(mfaSetupChallenge, "2FA setup code sent")}
@@ -467,22 +438,22 @@ async function openSecurityModal(initialTab = "methods") {
       bodyHtml = `
         <div class="sec-grid">
           <div class="sec-box">
-            <div class="sec-box-head"><b>${ic("send", 16, 2)} Live Email &amp; SMS OTP Delivery</b>
-              <span class="pill ${prov.email_live || prov.sms_live ? "clear" : "due"} sm">${prov.email_live ? "Email Live" : "Setup Required"}</span>
+            <div class="sec-box-head"><b>${ic("send", 16, 2)} Live Email OTP Delivery</b>
+              <span class="pill ${prov.email_live || prov.firebase_configured ? "clear" : "due"} sm">${prov.email_live ? "Email OTP Live" : (prov.firebase_configured ? "Firebase Email Active" : "Setup Required")}</span>
             </div>
             <p class="sub" style="margin:6px 0 10px;">
-              Email OTP: <b>${prov.email_live ? "Connected (Live Inbox Delivery)" : "Not Connected"}</b> &bull;
-              SMS OTP: <b>${prov.sms_live ? "Connected (Live SMS Webhook)" : "Not Connected"}</b>
+              Email Verification: <b>${prov.firebase_configured ? "Firebase Spark Active" : "Not Connected"}</b> &bull;
+              6-Digit Email OTP Relay: <b>${prov.email_live ? "Connected (Live Inbox Delivery)" : "Optional Apps Script / EmailJS"}</b>
             </p>
-            <button type="button" class="btn btn-ink btn-sm" id="sec-open-gateway">${ic("settings", 14, 2)} Connect Email / SMS OTP Gateway</button>
+            <button type="button" class="btn btn-ink btn-sm" id="sec-open-gateway">${ic("settings", 14, 2)} Connect Email OTP Gateway</button>
           </div>
 
           <div class="sec-box">
             <div class="sec-box-head"><b>${ic("database", 16, 2)} Live Auth &amp; Firebase Spark Connection</b></div>
             <p class="sub" style="margin:6px 0 10px;">
-              Google Sign-In Provider: <b>${prov.firebase_configured ? "Firebase Configured" : "Demo Sandbox Mode"}</b>
+              Google Sign-In &amp; Email Verification: <b>${prov.firebase_configured ? "Firebase Configured" : "Demo Sandbox Mode"}</b>
             </p>
-            <p class="sub" style="margin:0 0 10px;">To connect real Gmail / Google Sign-In &amp; Email verification for free on Firebase Spark (or phone OTP via Blaze), save your Firebase Web App config below or set <code>WC_FIREBASE_*</code> / <code>WC_SMTP_*</code> on your FastAPI server:</p>
+            <p class="sub" style="margin:0 0 10px;">Connect real Google Sign-In &amp; Email verification for free on Firebase Spark by keeping your Firebase Web App config below or setting <code>WC_FIREBASE_*</code> / <code>WC_SMTP_*</code> on your FastAPI server:</p>
             <form id="sec-fb-form" class="sec-stack" novalidate>
               <input type="text" id="sec-fb-key" value="${esc((prov.firebase_config && prov.firebase_config.apiKey) || "")}" placeholder="Firebase Web apiKey (AIza...)" autocomplete="off">
               <input type="text" id="sec-fb-proj" value="${esc((prov.firebase_config && prov.firebase_config.projectId) || "")}" placeholder="Firebase projectId (e.g. workcheck-kachchh)">
@@ -519,7 +490,7 @@ async function openSecurityModal(initialTab = "methods") {
     const showErr = (e) => {
       const box = $("#sec-err", host.el);
       if (box) {
-        box.innerHTML = `${esc(e.message || String(e))}${(e && e.status === 503) ? ` <button type="button" class="link-inline" id="sec-err-gw">Connect Email / SMS OTP</button>` : ""}`;
+        box.innerHTML = `${esc(e.message || String(e))}${(e && e.status === 503) ? ` <button type="button" class="link-inline" id="sec-err-gw">Connect Email OTP</button>` : ""}`;
         box.hidden = false;
         const gwLink = $("#sec-err-gw", box);
         if (gwLink) gwLink.addEventListener("click", () => { host.close(); openGatewayModal(() => openSecurityModal(activeTab)); });
@@ -569,30 +540,6 @@ async function openSecurityModal(initialTab = "methods") {
           const r = await api("/api/auth/email/verify", { method: "POST", body: { challenge_id: emailChallenge.challenge_id, code: $("#sec-email-code", host.el).value.trim() } });
           S.user = r.user; data.user = r.user; emailChallenge = null;
           toast("Email verified!", "good");
-          if ($(".side")) renderShell();
-          draw();
-        } catch (e) { showErr(e); }
-      });
-    }
-
-    const sendPhoneBtn = $("#sec-send-phone", host.el);
-    if (sendPhoneBtn) {
-      sendPhoneBtn.addEventListener("click", async () => {
-        try {
-          phoneChallenge = await api("/api/auth/phone/send-otp", { method: "POST", body: { phone: $("#sec-phone-inp", host.el).value.trim() } });
-          draw();
-          pushSandboxOtpNotice(phoneChallenge);
-          toast("SMS OTP sent!");
-        } catch (e) { showErr(e); }
-      });
-    }
-    const confPhoneBtn = $("#sec-confirm-phone", host.el);
-    if (confPhoneBtn) {
-      confPhoneBtn.addEventListener("click", async () => {
-        try {
-          const r = await api("/api/auth/phone/verify", { method: "POST", body: { challenge_id: phoneChallenge.challenge_id, code: $("#sec-phone-code", host.el).value.trim() } });
-          S.user = r.user; data.user = r.user; phoneChallenge = null;
-          toast("Mobile number verified & linked!", "good");
           if ($(".side")) renderShell();
           draw();
         } catch (e) { showErr(e); }
@@ -668,9 +615,7 @@ async function openSecurityModal(initialTab = "methods") {
       } catch (e) { showErr(e); }
     };
     const mfaEmailBtn = $("#sec-start-mfa-email", host.el);
-    const mfaSmsBtn = $("#sec-start-mfa-sms", host.el);
     if (mfaEmailBtn) mfaEmailBtn.addEventListener("click", () => startMfaOtp("email"));
-    if (mfaSmsBtn) mfaSmsBtn.addEventListener("click", () => startMfaOtp("sms"));
     const enableOtpMfa = $("#sec-enable-otp-mfa", host.el);
     if (enableOtpMfa) {
       enableOtpMfa.addEventListener("click", async () => {

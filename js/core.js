@@ -404,9 +404,9 @@ function renderShell() {
         <span class="av av2" aria-hidden="true">${esc(initials)}</span>
         <div class="side-user-text">
           <b>${esc(S.user.name)}</b>
-          <span>${ROLE_NAMES[S.user.role]}${S.user.mfa_enabled ? ` &middot; <em class="side-sec-pill on">2FA</em>` : (!S.user.email_verified && !S.user.phone_verified ? ` &middot; <em class="side-sec-pill">Unverified</em>` : "")}</span>
+          <span>${ROLE_NAMES[S.user.role]}${S.user.mfa_enabled ? ` &middot; <em class="side-sec-pill on">2FA</em>` : (!S.user.email_verified ? ` &middot; <em class="side-sec-pill">Unverified</em>` : "")}</span>
         </div>
-        <button class="icon-btn" id="open-security" type="button" aria-label="Account security &amp; 2FA" data-tip="Security, Email/Phone Verification &amp; 2FA">${ic(S.user.mfa_enabled ? "shield-check" : "shield-lock", 18)}</button>
+        <button class="icon-btn" id="open-security" type="button" aria-label="Account security &amp; 2FA" data-tip="Security, Email Verification &amp; 2FA">${ic(S.user.mfa_enabled ? "shield-check" : "shield-lock", 18)}</button>
         <button class="icon-btn" id="sign-out" type="button" aria-label="Sign out" data-tip="Sign out">${ic("logout", 18)}</button>
       </div>
     </aside>
@@ -574,6 +574,12 @@ async function boot() {
             S.user = res;
             toast("Signed in cleanly via verified Firebase email/Google!", "good");
           }
+        }
+      } else if (S.user && !S.user.email_verified && typeof WC_FIREBASE.checkCurrentUserVerified === "function") {
+        const synced = await WC_FIREBASE.checkCurrentUserVerified();
+        if (synced && synced.idToken) {
+          const ver = await api("/api/auth/firebase-verify-email", { method: "POST", body: { firebase_id_token: synced.idToken } });
+          if (ver && ver.user) S.user = ver.user;
         }
       }
     } catch (e) {

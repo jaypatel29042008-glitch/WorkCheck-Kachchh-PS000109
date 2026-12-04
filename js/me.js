@@ -101,7 +101,7 @@ function renderMe() {
     <header class="me-top no-print">
       ${logo()}
       <div style="display:flex;align-items:center;gap:6px;">
-        <button class="icon-btn" id="open-security" type="button" aria-label="Security &amp; 2FA" data-tip="Verify Email/Phone &amp; 2-Step Verification">${ic(S.user.mfa_enabled ? "shield-check" : "shield-lock", 18)}</button>
+        <button class="icon-btn" id="open-security" type="button" aria-label="Security &amp; 2FA" data-tip="Verify Email &amp; 2-Step Verification">${ic(S.user.mfa_enabled ? "shield-check" : "shield-lock", 18)}</button>
         <button class="icon-btn" id="sign-out" type="button" aria-label="${esc(t.signout)}">${ic("logout", 18)}</button>
       </div>
     </header>
