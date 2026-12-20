@@ -51,19 +51,34 @@ def provider_capabilities() -> dict:
     firebase_api_key = os.environ.get("WC_FIREBASE_WEB_API_KEY", "").strip()
     firebase_auth_domain = os.environ.get("WC_FIREBASE_AUTH_DOMAIN", "").strip()
     firebase_project_id = os.environ.get("WC_FIREBASE_PROJECT_ID", "").strip()
+    firebase_app_id = os.environ.get("WC_FIREBASE_APP_ID", "").strip()
+    firebase_storage_bucket = os.environ.get("WC_FIREBASE_STORAGE_BUCKET", "").strip()
+    firebase_messaging_sender_id = os.environ.get("WC_FIREBASE_MESSAGING_SENDER_ID", "").strip()
+    firebase_measurement_id = os.environ.get("WC_FIREBASE_MEASUREMENT_ID", "").strip()
     google_client_id = os.environ.get("WC_GOOGLE_CLIENT_ID", "").strip()
     email_live = bool(os.environ.get("WC_RESEND_API_KEY", "").strip() or os.environ.get("WC_SMTP_HOST", "").strip())
     sms_provider = _active_sms_provider(firebase_configured=bool(firebase_api_key and firebase_project_id))
     sms_live = sms_provider is not None
+    fb_cfg = None
+    if firebase_api_key and firebase_project_id:
+        fb_cfg = {
+            "apiKey": firebase_api_key,
+            "authDomain": firebase_auth_domain or f"{firebase_project_id}.firebaseapp.com",
+            "projectId": firebase_project_id,
+        }
+        if firebase_app_id:
+            fb_cfg["appId"] = firebase_app_id
+        if firebase_storage_bucket:
+            fb_cfg["storageBucket"] = firebase_storage_bucket
+        if firebase_messaging_sender_id:
+            fb_cfg["messagingSenderId"] = firebase_messaging_sender_id
+        if firebase_measurement_id:
+            fb_cfg["measurementId"] = firebase_measurement_id
     return {
         "google_live": bool(google_client_id or (firebase_api_key and firebase_project_id)),
         "google_client_id": google_client_id or None,
         "firebase_configured": bool(firebase_api_key and firebase_project_id),
-        "firebase_config": (
-            {"apiKey": firebase_api_key, "authDomain": firebase_auth_domain, "projectId": firebase_project_id}
-            if firebase_api_key and firebase_project_id
-            else None
-        ),
+        "firebase_config": fb_cfg,
         "email_live": email_live,
         "sms_live": sms_live,
         "sms_provider": sms_provider,
@@ -573,7 +588,15 @@ def google_sign_in(payload: GoogleSignInPayload, request: Request, response: Res
     with db() as con:
         row = con.execute("SELECT * FROM users WHERE google_sub = ? OR email = ?", (google_sub, email)).fetchone()
         if row is None:
-            raise HTTPException(404, f"No WorkCheck account matches Google email {email}. Set up your workplace or join with an invite code first, then link Google.")
+            if DEMO and payload.firebase_id_token:
+                con.execute(
+                    "INSERT INTO users (email, password_hash, role, display_name, worker_id, org_id, created_at, email_verified, google_sub, auth_providers) VALUES (?,?,?,?,?,?,?,1,?,?)",
+                    (email, hash_password(secrets.token_urlsafe(24)), "supervisor", display_name, None, DEMO_ORG, now().isoformat(), google_sub, '["google"]'),
+                )
+                con.commit()
+                row = con.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+            else:
+                raise HTTPException(404, f"No WorkCheck account matches Google email {email}. Set up your workplace or join with an invite code first, then link Google.")
         user = dict(row)
         con.execute("UPDATE users SET google_sub = ?, email_verified = 1 WHERE id = ?", (google_sub, user["id"]))
         append_auth_provider(con, user["id"], "google")

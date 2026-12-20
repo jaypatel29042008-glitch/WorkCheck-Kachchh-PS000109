@@ -15,7 +15,10 @@ window.WORKCHECK_GATEWAY_CONFIG = window.WORKCHECK_GATEWAY_CONFIG || {
     apiKey: "AIzaSyDAfuM_BnYg3fIdY1jyNe9yH3Vk7L1qFxc",
     authDomain: "wc-kachchh-26jp.firebaseapp.com",
     projectId: "wc-kachchh-26jp",
+    storageBucket: "wc-kachchh-26jp.firebasestorage.app",
+    messagingSenderId: "364105797973",
     appId: "1:364105797973:web:eb3c171274610d01b41fdc",
+    measurementId: "G-9715LTXPKD",
   },
 };
 window.WORKCHECK_FIREBASE_CONFIG = window.WORKCHECK_FIREBASE_CONFIG || window.WORKCHECK_GATEWAY_CONFIG.firebaseConfig;

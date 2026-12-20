@@ -238,6 +238,9 @@ async function openSecurityModal(initialTab = "methods") {
   let data;
   try {
     data = await api("/api/auth/security");
+    if (data && data.providers && window.WC_FIREBASE && typeof WC_FIREBASE.setBackendProviders === "function") {
+      WC_FIREBASE.setBackendProviders(data.providers);
+    }
   } catch (err) {
     host.close();
     toast(err.message || "Could not load account security details.", "action");
@@ -449,19 +452,25 @@ async function openSecurityModal(initialTab = "methods") {
           </div>
 
           <div class="sec-box">
-            <div class="sec-box-head"><b>${ic("database", 16, 2)} Live Auth &amp; Firebase Spark Connection</b></div>
+            <div class="sec-box-head">
+              <b>${ic("database", 16, 2)} Live Auth &amp; Firebase Spark Connection</b>
+              <span class="pill ${prov.firebase_configured ? "clear" : "due"} sm">${prov.firebase_configured ? "Connected" : "Demo Sandbox"}</span>
+            </div>
             <p class="sub" style="margin:6px 0 10px;">
-              Google Sign-In &amp; Email Verification: <b>${prov.firebase_configured ? "Firebase Configured" : "Demo Sandbox Mode"}</b>
+              Project: <b>${esc((prov.firebase_config && prov.firebase_config.projectId) || "Not configured")}</b> &bull;
+              Hosting: <a href="https://wc-kachchh-26jp.web.app/" target="_blank" rel="noopener">wc-kachchh-26jp.web.app</a>
             </p>
             <p class="sub" style="margin:0 0 10px;">Connect real Google Sign-In &amp; Email verification for free on Firebase Spark by keeping your Firebase Web App config below or setting <code>WC_FIREBASE_*</code> / <code>WC_SMTP_*</code> on your FastAPI server:</p>
             <form id="sec-fb-form" class="sec-stack" novalidate>
               <input type="text" id="sec-fb-key" value="${esc((prov.firebase_config && prov.firebase_config.apiKey) || "")}" placeholder="Firebase Web apiKey (AIza...)" autocomplete="off">
-              <input type="text" id="sec-fb-proj" value="${esc((prov.firebase_config && prov.firebase_config.projectId) || "")}" placeholder="Firebase projectId (e.g. workcheck-kachchh)">
-              <input type="text" id="sec-fb-dom" value="${esc((prov.firebase_config && prov.firebase_config.authDomain) || "")}" placeholder="authDomain (e.g. workcheck-kachchh.firebaseapp.com)">
+              <input type="text" id="sec-fb-proj" value="${esc((prov.firebase_config && prov.firebase_config.projectId) || "")}" placeholder="Firebase projectId (e.g. wc-kachchh-26jp)">
+              <input type="text" id="sec-fb-dom" value="${esc((prov.firebase_config && prov.firebase_config.authDomain) || "")}" placeholder="authDomain (e.g. wc-kachchh-26jp.firebaseapp.com)">
               <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <button type="submit" class="btn btn-ink btn-sm">Save Client Firebase Config</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="sec-fb-clear">Reset to Sandbox</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="sec-fb-test">${ic("circle-check", 14, 2)} Test Connection</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="sec-fb-clear">Reset to Default</button>
               </div>
+              <p class="sub" id="sec-fb-test-res" style="margin:4px 0 0" hidden></p>
             </form>
           </div>
 
@@ -514,11 +523,9 @@ async function openSecurityModal(initialTab = "methods") {
         try {
           const emailVal = $("#sec-email-inp", host.el).value.trim();
           const useFb = Boolean(
-            window.WORKCHECK_STATIC_DATA &&
             window.WC_FIREBASE &&
-            WC_FIREBASE.isConfigured() &&
-            !WC_FIREBASE.hasLiveEmailOtpRelay(data.providers) &&
-            !WC_FIREBASE.isPlaceholderEmail(emailVal)
+            typeof WC_FIREBASE.canSendFirebaseEmail === "function" &&
+            WC_FIREBASE.canSendFirebaseEmail(data.providers, emailVal)
           );
           if (useFb) {
             await WC_FIREBASE.sendSecurityVerificationEmail(emailVal);
@@ -731,19 +738,48 @@ async function openSecurityModal(initialTab = "methods") {
     if (fbForm) {
       fbForm.addEventListener("submit", (e) => {
         e.preventDefault();
+        const prev = (window.WC_FIREBASE && WC_FIREBASE.getConfig && WC_FIREBASE.getConfig()) || {};
+        const proj = $("#sec-fb-proj", host.el).value.trim();
+        const keepExtra = prev && prev.projectId === proj;
         const cfg = {
           apiKey: $("#sec-fb-key", host.el).value.trim(),
-          projectId: $("#sec-fb-proj", host.el).value.trim(),
-          authDomain: $("#sec-fb-dom", host.el).value.trim(),
+          projectId: proj,
+          authDomain: $("#sec-fb-dom", host.el).value.trim() || (proj ? `${proj}.firebaseapp.com` : ""),
+          appId: keepExtra ? prev.appId : undefined,
+          storageBucket: keepExtra ? prev.storageBucket : undefined,
+          messagingSenderId: keepExtra ? prev.messagingSenderId : undefined,
+          measurementId: keepExtra ? prev.measurementId : undefined,
         };
         if (!cfg.apiKey || !cfg.projectId) return showErr(new Error("Enter both Firebase apiKey and projectId."));
         localStorage.setItem("wc_firebase_config", JSON.stringify(cfg));
         toast("Client Firebase config saved cleanly.", "good");
         openSecurityModal("cloud");
       });
+      const testBtn = $("#sec-fb-test", host.el);
+      if (testBtn && window.WC_FIREBASE && typeof WC_FIREBASE.testConnection === "function") {
+        testBtn.addEventListener("click", async () => {
+          testBtn.disabled = true;
+          const out = $("#sec-fb-test-res", host.el);
+          if (out) { out.hidden = false; out.textContent = "Testing live Firebase Identity Toolkit connectivity..."; }
+          const r = await WC_FIREBASE.testConnection();
+          testBtn.disabled = false;
+          if (r && r.ok) {
+            if (out) {
+              out.style.color = "var(--clear)";
+              out.textContent = `Connected to ${r.projectId} (${r.authDomain}) — Identity Toolkit HTTP ${r.status}.`;
+            }
+            toast(`Firebase ${r.projectId} connected cleanly!`, "good");
+          } else {
+            if (out) {
+              out.style.color = "var(--action)";
+              out.textContent = `Connection issue: ${(r && r.error) || "Check Firebase apiKey, projectId, and Authorized domains."}`;
+            }
+          }
+        });
+      }
       $("#sec-fb-clear", host.el).addEventListener("click", () => {
         localStorage.removeItem("wc_firebase_config");
-        toast("Reverted to local Sandbox mode.");
+        toast("Restored default WorkCheck Firebase connection.");
         openSecurityModal("cloud");
       });
     }

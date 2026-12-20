@@ -579,5 +579,49 @@ def test_firebase_verify_email_endpoint_and_incident_site_tenant_check(client, m
     assert res_bad_site.status_code == 400
 
 
+def test_firebase_csp_coop_and_demo_google_login(client, monkeypatch):
+    # Verify CSP permits Firebase Auth frames/connections and COOP allows Google OAuth popups
+    home = client.get("/")
+    assert home.status_code == 200
+    csp = home.headers["content-security-policy"]
+    assert "wc-kachchh-26jp.firebaseapp.com" in csp and "wc-kachchh-26jp.web.app" in csp
+    assert home.headers["cross-origin-opener-policy"] == "same-origin-allow-popups"
+
+    # Configure Firebase Web App SDK metadata and verify /api/auth/options + Google login flow
+    monkeypatch.setenv("WC_FIREBASE_WEB_API_KEY", "fake-web-key")
+    monkeypatch.setenv("WC_FIREBASE_PROJECT_ID", "wc-kachchh-26jp")
+    monkeypatch.setenv("WC_FIREBASE_AUTH_DOMAIN", "wc-kachchh-26jp.firebaseapp.com")
+    monkeypatch.setenv("WC_FIREBASE_APP_ID", "1:364105797973:web:eb3c171274610d01b41fdc")
+
+    opts = client.get("/api/auth/options").json()
+    assert opts["providers"]["firebase_configured"] is True
+    assert opts["providers"]["firebase_config"]["projectId"] == "wc-kachchh-26jp"
+    assert opts["providers"]["firebase_config"]["appId"] == "1:364105797973:web:eb3c171274610d01b41fdc"
+
+    class _FbGoogleResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"users": [{"localId": "fb-google-1", "email": "newgoogle@workcheck.example", "displayName": "New Google User", "emailVerified": True}]}
+
+    monkeypatch.setattr(httpx, "post", lambda *a, **kw: _FbGoogleResp())
+    res_demo = client.post("/api/auth/google", json={"firebase_id_token": "valid-firebase-google-token-123456"})
+    assert res_demo.status_code == 200 and res_demo.json()["email"] == "newgoogle@workcheck.example"
+
+    # Strictly uninvited new Google sign-ins stay 404 when DEMO mode is turned off
+    monkeypatch.setattr(auth_security, "DEMO", False)
+
+    class _FbGoogleResp2:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"users": [{"localId": "fb-google-2", "email": "uninvited@workcheck.example", "displayName": "Uninvited User", "emailVerified": True}]}
+
+    monkeypatch.setattr(httpx, "post", lambda *a, **kw: _FbGoogleResp2())
+    assert client.post("/api/auth/google", json={"firebase_id_token": "valid-firebase-google-token-654321"}).status_code == 404
+
+
 
 

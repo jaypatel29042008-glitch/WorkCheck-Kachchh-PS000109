@@ -17,6 +17,30 @@ from pydantic import BaseModel, Field
 ROOT = Path(__file__).resolve().parent.parent
 REFERENCE_DB = ROOT / "data" / "reference.db"
 
+
+def _load_dotenv() -> None:
+    """Load non-test .env settings so local Firebase/SMTP config connects without overriding OS env or pytest."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    for candidate in (ROOT / ".env", ROOT.parent / ".env"):
+        if not candidate.is_file():
+            continue
+        try:
+            for raw in candidate.read_text(encoding="utf-8").splitlines():
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                key = k.strip()
+                val = v.strip().strip('"').strip("'")
+                if key:
+                    os.environ.setdefault(key, val)
+        except OSError:
+            pass
+
+
+_load_dotenv()
+
 # --- Settings ----------------------------------------------------------------
 # Every value has a safe local default and can be changed without touching code.
 ENV = os.environ.get("WC_ENV", "local")               # local | production

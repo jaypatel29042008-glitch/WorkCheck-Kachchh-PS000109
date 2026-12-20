@@ -18,12 +18,12 @@ from .core import CSRF_HEADER, CSRF_VALUE
 
 CSP = "; ".join([
     "default-src 'self'",
-    "script-src 'self' https://apis.google.com",
+    "script-src 'self' https://apis.google.com https://www.google.com https://www.gstatic.com https://*.firebaseapp.com",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    "img-src 'self' data: https://*.googleusercontent.com",
     "font-src 'self'",
-    "connect-src 'self' http://127.0.0.1:* http://localhost:* https://*.trycloudflare.com https://wokwi.com https://api.wokwi.com https://api.open-meteo.com https://air-quality-api.open-meteo.com https://api.postalpincode.in https://router.project-osrm.org https://oauth2.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://apis.google.com",
-    "frame-src https://wokwi.com https://wc-kachchh-26jp.firebaseapp.com https://accounts.google.com",  # Wokwi embed + Firebase OAuth popup handler.
+    "connect-src 'self' http://127.0.0.1:* http://localhost:* https://*.trycloudflare.com https://wokwi.com https://api.wokwi.com https://api.open-meteo.com https://air-quality-api.open-meteo.com https://api.postalpincode.in https://router.project-osrm.org https://oauth2.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://apis.google.com https://www.google.com https://www.gstatic.com https://wc-kachchh-26jp.firebaseapp.com https://wc-kachchh-26jp.web.app https://*.firebaseapp.com https://*.firebaseio.com https://firestore.googleapis.com",
+    "frame-src https://wokwi.com https://wc-kachchh-26jp.firebaseapp.com https://wc-kachchh-26jp.web.app https://*.firebaseapp.com https://accounts.google.com https://www.google.com",  # Wokwi embed + Firebase OAuth popup handler.
     "object-src 'none'",
     "frame-ancestors 'none'",
     "form-action 'self'",
@@ -43,7 +43,7 @@ class SecurityHeaders(BaseHTTPMiddleware):
         h["X-Frame-Options"] = "DENY"
         h["Referrer-Policy"] = "same-origin"
         h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-        h["Cross-Origin-Opener-Policy"] = "same-origin"
+        h["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups"
         if core.HTTPS:
             h["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         # Allow stateless X-API-Key browser calls to device endpoints without weakening session-cookie CORS.

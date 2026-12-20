@@ -7,5 +7,56 @@
         "supportEmail": "jaypatel29042008@gmail.com"
       }
     }
+  },
+  "hosting": {
+    "site": "wc-kachchh-26jp",
+    "public": ".",
+    "cleanUrls": false,
+    "trailingSlash": false,
+    "ignore": [
+      "firebase.json",
+      ".firebaserc",
+      "**/.*",
+      "**/__pycache__/**",
+      "**/node_modules/**",
+      "workcheck_platform/**",
+      "wokwi_bridge/**",
+      "simulation/**",
+      "final_dataset/**",
+      "charts/**",
+      "*.md",
+      "docs/*.md",
+      "*.py",
+      "*.bat",
+      "*.command",
+      "*.txt",
+      "*.pptx",
+      "requirements.txt",
+      "LICENSE"
+    ],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          {
+            "key": "X-Content-Type-Options",
+            "value": "nosniff"
+          },
+          {
+            "key": "Referrer-Policy",
+            "value": "same-origin"
+          }
+        ]
+      },
+      {
+        "source": "/{index.html,sw.js,js/gateway_config.js}",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      }
+    ]
   }
 }

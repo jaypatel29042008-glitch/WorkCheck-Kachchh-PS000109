@@ -3,12 +3,20 @@
    Uses locally vendored firebase-app-compat & firebase-auth-compat with official Identity Toolkit endpoints. */
 (function () {
   const EMAIL_LINK_KEY = "wc_fb_pending_email";
+  let _backendProviders = null;
+
+  function setBackendProviders(providers) {
+    _backendProviders = providers || null;
+  }
 
   function getConfig() {
     try {
       const saved = JSON.parse(localStorage.getItem("wc_firebase_config") || "null");
       if (saved && saved.apiKey && saved.projectId) return saved;
     } catch { /* ignore */ }
+    if (_backendProviders && _backendProviders.firebase_config && _backendProviders.firebase_config.apiKey && _backendProviders.firebase_config.projectId) {
+      return _backendProviders.firebase_config;
+    }
     const gw = window.WORKCHECK_GATEWAY_CONFIG || {};
     return window.WORKCHECK_FIREBASE_CONFIG || gw.firebaseConfig || null;
   }
@@ -23,7 +31,8 @@
   }
 
   function hasLiveEmailOtpRelay(providers) {
-    if (providers && providers.email_live) return true;
+    const p = providers || _backendProviders;
+    if (p && p.email_live) return true;
     const base = window.WORKCHECK_GATEWAY_CONFIG || {};
     let stored = {};
     try {
@@ -39,6 +48,46 @@
     return Boolean(apps || apiBase || validEjs);
   }
 
+  function canSendFirebaseEmail(providers, email) {
+    const p = providers || _backendProviders;
+    const clean = String(email || "").trim();
+    const runtimeAllows = Boolean(window.WORKCHECK_STATIC_DATA || (p && p.firebase_configured));
+    return Boolean(
+      runtimeAllows &&
+      isConfigured() &&
+      !hasLiveEmailOtpRelay(p) &&
+      clean.includes("@") &&
+      !isPlaceholderEmail(clean)
+    );
+  }
+
+  async function testConnection() {
+    const cfg = getConfig();
+    if (!cfg || !cfg.apiKey || !cfg.projectId) {
+      return { ok: false, error: "Firebase configuration is missing." };
+    }
+    try {
+      const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:createAuthUri?key=${encodeURIComponent(cfg.apiKey)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier: "connection-check@workcheck.demo", continueUri: `${window.location.origin}${window.location.pathname}` }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { ok: false, status: res.status, error: (data.error && data.error.message) || `HTTP ${res.status}`, projectId: cfg.projectId };
+      }
+      return {
+        ok: true,
+        status: res.status,
+        projectId: cfg.projectId,
+        authDomain: cfg.authDomain || `${cfg.projectId}.firebaseapp.com`,
+        providers: data.signinMethods || data.allProviders || [],
+      };
+    } catch (err) {
+      return { ok: false, error: (err && err.message) || String(err), projectId: cfg.projectId };
+    }
+  }
+
   function ensureAuth() {
     const cfg = getConfig();
     if (!cfg || !cfg.apiKey || !cfg.projectId) {
@@ -51,7 +100,10 @@
       apiKey: cfg.apiKey,
       authDomain: cfg.authDomain || `${cfg.projectId}.firebaseapp.com`,
       projectId: cfg.projectId,
+      storageBucket: cfg.storageBucket || undefined,
+      messagingSenderId: cfg.messagingSenderId || undefined,
       appId: cfg.appId || undefined,
+      measurementId: cfg.measurementId || undefined,
     };
     const existing = (window.firebase.apps || []).find((a) => a && a.options && a.options.projectId === cfg.projectId);
     const app = existing || ((window.firebase.apps && window.firebase.apps.length) ? window.firebase.apps[0] : window.firebase.initializeApp(initCfg));
@@ -230,10 +282,13 @@
   }
 
   window.WC_FIREBASE = {
+    setBackendProviders,
     getConfig,
     isConfigured,
     isPlaceholderEmail,
     hasLiveEmailOtpRelay,
+    canSendFirebaseEmail,
+    testConnection,
     signInWithGoogle,
     consumeRedirectOrEmailLink,
     sendEmailSignInLink,

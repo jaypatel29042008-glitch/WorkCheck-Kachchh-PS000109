@@ -607,6 +607,9 @@ async function boot() {
   }
   try {
     const opts = await api("/api/auth/options");
+    if (opts && window.WC_FIREBASE && typeof WC_FIREBASE.setBackendProviders === "function") {
+      WC_FIREBASE.setBackendProviders(opts.providers || null);
+    }
     if (opts && Object.prototype.hasOwnProperty.call(opts, "authenticated")) {
       S.user = opts.authenticated ? opts.user : null;
     } else {

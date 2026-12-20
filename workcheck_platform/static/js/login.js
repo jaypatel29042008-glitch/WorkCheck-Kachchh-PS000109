@@ -214,17 +214,17 @@ function renderLogin() {
 
   const shouldUseFirebaseEmail = (ch, ident) => Boolean(
     ch === "email" &&
-    window.WORKCHECK_STATIC_DATA &&
     window.WC_FIREBASE &&
-    WC_FIREBASE.isConfigured() &&
-    !WC_FIREBASE.hasLiveEmailOtpRelay(authOpts.providers) &&
-    !WC_FIREBASE.isPlaceholderEmail(ident)
+    typeof WC_FIREBASE.canSendFirebaseEmail === "function" &&
+    WC_FIREBASE.canSendFirebaseEmail(authOpts.providers, ident)
   );
 
   const showFbStatusBanner = (title, email) => {
     const box = $("#fb-email-status", card);
     if (!box) return;
-    box.innerHTML = `<span class="round sm bg-green t-green">${ic("mail", 16, 2)}</span><div><b>${esc(title)}</b><small>Sent to <b>${esc(email)}</b> from <code>noreply@wc-kachchh-26jp.firebaseapp.com</code>. Check Gmail Inbox, Updates, or Spam.</small></div>`;
+    const cfg = window.WC_FIREBASE && WC_FIREBASE.getConfig ? WC_FIREBASE.getConfig() : null;
+    const sender = (cfg && cfg.authDomain) ? `noreply@${cfg.authDomain}` : "noreply@wc-kachchh-26jp.firebaseapp.com";
+    box.innerHTML = `<span class="round sm bg-green t-green">${ic("mail", 16, 2)}</span><div><b>${esc(title)}</b><small>Sent to <b>${esc(email)}</b> from <code>${esc(sender)}</code>. Check Gmail Inbox, Updates, or Spam.</small></div>`;
     box.hidden = false;
   };
 
@@ -564,6 +564,9 @@ function renderLogin() {
   api("/api/auth/options").then((opts) => {
     if (opts) {
       authOpts = opts;
+      if (window.WC_FIREBASE && typeof WC_FIREBASE.setBackendProviders === "function") {
+        WC_FIREBASE.setBackendProviders(opts.providers || null);
+      }
       const wrap = $("#demo-wrap", card);
       if (wrap) wrap.hidden = (opts.demo === false);
     }

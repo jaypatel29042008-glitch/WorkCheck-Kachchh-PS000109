@@ -86,12 +86,9 @@ async function renderSetup() {
         S.welcome = true;
         let fbSent = false;
         if (
-          window.WORKCHECK_STATIC_DATA &&
           window.WC_FIREBASE &&
-          WC_FIREBASE.isConfigured() &&
-          !WC_FIREBASE.hasLiveEmailOtpRelay() &&
-          String(v.email || "").includes("@") &&
-          !WC_FIREBASE.isPlaceholderEmail(v.email)
+          typeof WC_FIREBASE.canSendFirebaseEmail === "function" &&
+          WC_FIREBASE.canSendFirebaseEmail(null, v.email)
         ) {
           try {
             const rFb = await WC_FIREBASE.registerAndVerifyEmail(v.email, pw);
@@ -148,12 +145,9 @@ async function renderJoin(code) {
           S.user = res.user;
           let fbSent = false;
           if (
-            window.WORKCHECK_STATIC_DATA &&
             window.WC_FIREBASE &&
-            WC_FIREBASE.isConfigured() &&
-            !WC_FIREBASE.hasLiveEmailOtpRelay() &&
-            identVal.includes("@") &&
-            !WC_FIREBASE.isPlaceholderEmail(identVal)
+            typeof WC_FIREBASE.canSendFirebaseEmail === "function" &&
+            WC_FIREBASE.canSendFirebaseEmail(null, identVal)
           ) {
             try {
               const rFb = await WC_FIREBASE.registerAndVerifyEmail(identVal, pwVal);
